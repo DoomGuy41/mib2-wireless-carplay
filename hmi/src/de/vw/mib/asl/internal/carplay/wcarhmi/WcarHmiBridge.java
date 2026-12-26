@@ -449,6 +449,7 @@ public final class WcarHmiBridge implements Runnable {
                     this.lastBt = b;
                     this.lastAir = c;
                     ChainState.View v = chain.update(a, b, c, now);
+                    StockGate.ownSession = this.on && v.stage >= StatusV2.CONNECTED && !v.wired;   // D-125
                     boolean gateIdle = gate.wiredIdle();
                     m.on = this.on;
                     m.verbose = this.verbose;

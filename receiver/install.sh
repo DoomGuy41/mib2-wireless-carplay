@@ -394,27 +394,26 @@ bt_crosscheck() {   # an explicit W2_BTMAC wins, but say so when the controller 
 
 if [ "${W2_BTIAP:-0}" = 1 ]; then
   if [ -f "$BTIAP_SD_DIR/btstack" ] && [ -f "$BTIAP_SD_DIR/libbtiap.so" ]; then
-    # the starter put the overlay and the markers in place before the car started its Bluetooth (W2_BTEARLY=1): the module
-    # is in the running btstack already, nothing has to be restarted and uap0 is not rebuilt
-    BTEARLY=0
-    if [ "${W2_BTEARLY:-0}" = 1 ] && head -1 "$BTIAP_WRAP" 2>/dev/null | grep -q '^#!'; then
-      w=0
-      while [ "$w" -lt "${W2_BTEARLY_WAIT:-20}" ]; do
-        grep -q 'hash gate passed' "$BTIAP_LOG" 2>/dev/null && grep -q 'threads started' "$BTIAP_LOG" 2>/dev/null \
-          && ! grep -q 'DRY-RUN' "$BTIAP_LOG" 2>/dev/null && pidin arg 2>/dev/null | grep -q '[b]tstack' && { BTEARLY=1; break; }
-        sleep 1; w=$((w+1))
+    ls -l "$ESOBIN/apps/btstack" > "$W2/btstack_size.txt" 2>&1   # for the record (no cksum on the unit; the module SHA-gates itself)
+    BTIAP_EARLY=0
+    if [ -f "$SHMEM/btiap.early" ]; then     # D-125: boot.sh put the module in place before Bluetooth's first start
+      t=0
+      while [ "$t" -lt 20 ]; do
+        grep -q 'threads started' "$BTIAP_LOG" 2>/dev/null && break
+        sleep 1; t=$((t+1))
       done
+      if head -1 "$BTIAP_WRAP" 2>/dev/null | grep -q '^#!' && grep -q 'hash gate passed' "$BTIAP_LOG" 2>/dev/null \
+         && grep -q 'threads started' "$BTIAP_LOG" 2>/dev/null && ! grep -q 'DRY-RUN' "$BTIAP_LOG" 2>/dev/null; then BTIAP_EARLY=1
+      else log "btiap: the early start did not take - restarting Bluetooth as before"; rm -f "$SHMEM/btiap.early"; fi
     fi
-    if [ "$BTEARLY" = 1 ]; then
+    [ "$BTIAP_EARLY" = 1 ] || : > "$BTIAP_LOG" 2>/dev/null
+    if [ "$BTIAP_EARLY" = 1 ]; then
       BTIAP_OVERLAY=dir; BTIAP_ARMED=1
-      log "btiap: preload ACTIVE since the car's Bluetooth started (no restart needed)"
+      log "btiap: preload ACTIVE since Bluetooth's first start - no restart needed"
       if [ -z "$BTMAC" ] && [ "${W2_BT:-1}" = 1 ]; then bt_from_btstack
       elif [ -n "$BTMAC" ]; then bt_crosscheck; fi
-    else
-    ls -l "$ESOBIN/apps/btstack" > "$W2/btstack_size.txt" 2>&1   # for the record (no cksum on the unit; the module SHA-gates itself)
-    : > "$BTIAP_LOG" 2>/dev/null
-    if [ "$(cat "$BTIAP_WRAP" 2>/dev/null)" = "$(cat "$BTIAP_SD_DIR/btstack")" ]; then
-      BTIAP_OVERLAY=dir                        # ours, from the starter
+    elif [ "$(cat "$BTIAP_WRAP" 2>/dev/null)" = "$(cat "$BTIAP_SD_DIR/btstack")" ]; then
+      BTIAP_OVERLAY=dir                        # ours already, but the running Bluetooth did not load it: restart below
     elif [ -d "$BTIAP_DIR_LINK" ]; then
       log "btiap: WARNING $BTIAP_DIR_LINK already exists on the unit - NOT overlaying (unexpected); using it as-is"
       BTIAP_OVERLAY=stockdir
@@ -426,7 +425,8 @@ if [ "${W2_BTIAP:-0}" = 1 ]; then
       "$W2/pmlink" add "$BTIAP_SD_DIR/btstack" "$BTIAP_WRAP" >> "$LOG" 2>&1
       BTIAP_OVERLAY=file
     fi
-    if head -1 "$BTIAP_WRAP" 2>/dev/null | grep -q '^#!' && [ -s "$BTIAP_SO" ]; then
+    if [ "$BTIAP_EARLY" = 1 ]; then :
+    elif head -1 "$BTIAP_WRAP" 2>/dev/null | grep -q '^#!' && [ -s "$BTIAP_SO" ]; then
       log "btiap: overlay visible at $BTIAP_WRAP (overlay kind: $BTIAP_OVERLAY)"
       echo 1 > "$SHMEM/btiap.active"
       # D-041: discoverable (inquiry+page scan) only when explicitly armed; the module reads the marker at bring-up
@@ -473,7 +473,6 @@ if [ "${W2_BTIAP:-0}" = 1 ]; then
       fi
     else
       log "btiap: ABORT overlay not visible at $BTIAP_WRAP (path manager refused it?) - not restarting btstack"
-    fi
     fi
   else
     log "btiap: W2_BTIAP=1 but PhoneCustomer/btstack or PhoneCustomer/libbtiap.so not staged - skipped (nothing changed)"

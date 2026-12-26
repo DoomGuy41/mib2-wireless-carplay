@@ -1,6 +1,7 @@
 /* Accessory state machine vs a scripted C "iPhone" (link layer in responder role) over a channel.
  * The independent byte-level cross-check against a separately written Python phone is test/phone_sim.py. */
 #include "harness.h"
+#include "../src/rg_text.h"
 
 #define TEST_PASS "TESTPASS-do-not-use-1234"
 #define TEST_SSID "VW_WLAN_TEST"
@@ -886,16 +887,37 @@ static void run_extra(const char *name, int reject)
     CHECK(C->rg_calls == k && C->rg.state == 1 && C->rg.man[0].idx == 5 && strcmp(C->rg.app, "Waze") == 0);
     csm_begin(&w, b, sizeof b, 0x5201); csm_u8(&w, 1, 1); csm_str(&w, 19, "Waze"); SEND(0x5201);
     CHECK(C->rg_calls == k + 1);
-    {   /* a whole route of 50 turns at once: the first one is still there, and later ones push out only what is past */
-        uint8_t cur[2] = {0, 0};
-        int have0 = 0, have49 = 0, have69 = 0, have20 = 0;
-        for (k = 0; k < 50; k++) { csm_begin(&w, b, sizeof b, 0x5202); csm_u16(&w, 1, (uint16_t)k); csm_u8(&w, 3, (uint8_t)(k ? 1 : 2)); SEND(0x5202); }
-        csm_begin(&w, b, sizeof b, 0x5201); csm_bytes(&w, 13, cur, 2); SEND(0x5201);
-        for (i = 0; i < IAP2_RG_MAN; i++) { have0 |= C->rg.man[i].idx == 0 && C->rg.man[i].type == 2; have49 |= C->rg.man[i].idx == 49; }
-        CHECK(have0 && have49 && C->rg.cur == 0);
-        for (k = 50; k < 70; k++) { csm_begin(&w, b, sizeof b, 0x5202); csm_u16(&w, 1, (uint16_t)k); csm_u8(&w, 3, 1); SEND(0x5202); }
-        for (i = 0; i < IAP2_RG_MAN; i++) { have69 |= C->rg.man[i].idx == 69; have20 |= C->rg.man[i].idx == 20; }
-        CHECK(have69 && have20);
+    {   /* D-125: a long route sent at once, driven to its end; then a new route under the same numbers */
+        static char txt[4096];
+        const iap2_rg_man *sh[3];
+        char road[32], want[48];
+        int route, turns, at, bad = 0;
+        for (route = 0; route < 3; route++) {
+            turns = route == 2 ? 400 : 40;               /* 400 = more than we keep */
+            for (at = 0; at < turns; at++) {
+                snprintf(road, sizeof road, "R%d-%d", route, at);
+                csm_begin(&w, b, sizeof b, 0x5202); csm_u16(&w, 1, (uint16_t)at); csm_u8(&w, 3, (uint8_t)(1 + (at + route) % 2)); csm_str(&w, 4, road);
+                if (route == 0) csm_str(&w, 13, "9");    /* exits only on the first route */
+                SEND(0x5202);
+            }
+            for (at = 0; at < turns; at++) {
+                csm_begin(&w, b, sizeof b, 0x5201); csm_u8(&w, 1, 1); csm_u16(&w, 13, (uint16_t)at); csm_str(&w, 19, "Waze"); SEND(0x5201);
+                rg_text(txt, sizeof txt, &C->rg, 1, "t", sh);
+                snprintf(want, sizeof want, "m1_after=R%d-%d\n", route, at);
+                if (at < IAP2_RG_MAN) bad += !strstr(txt, want) || sh[0]->type != 1 + (at + route) % 2 || (route && sh[0]->exit[0]);
+                else bad += sh[0] != 0;                  /* not kept: nothing is shown, never another turn */
+            }
+            CHECK(bad == 0);
+            if (route == 1) {   /* the end of the second route; the first change of route comes without any notice */
+                csm_begin(&w, b, sizeof b, 0x5201); csm_u8(&w, 1, 0); csm_str(&w, 19, "Waze"); SEND(0x5201);
+                rg_text(txt, sizeof txt, &C->rg, 1, "t", sh);
+                CHECK(sh[0] == 0);
+            }
+        }
+        /* the turns beyond the store arrive again later, as the passed ones leave room */
+        csm_begin(&w, b, sizeof b, 0x5202); csm_u16(&w, 1, 399); csm_u8(&w, 3, 12); SEND(0x5202);
+        rg_text(txt, sizeof txt, &C->rg, 1, "t", sh);
+        CHECK(sh[0] && sh[0]->idx == 399 && sh[0]->type == 12);
     }
     csm_begin(&w, b, sizeof b, 0x5201); csm_u8(&w, 1, 2); csm_str(&w, 19, "Waze"); SEND(0x5201);
     CHECK(C->rg.state == 2 && C->rg.man[0].idx == -1 && C->rg.lanes[0].idx == -1 && C->rg.lane_show == -1 && C->rg.cur == -1);

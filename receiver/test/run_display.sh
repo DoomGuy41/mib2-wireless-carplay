@@ -4,7 +4,7 @@ set -eu
 here=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd); tmp=$(mktemp -d); port=5231
 printf 'w=1264\nh=640\nx=8\ny=0\nmmw=205\nmmh=104\nsrc=t\n' > "$tmp/geo"
 "$here/out-host/wcard_v2_host" -p $port -s "$tmp" -c 3939 -l "$tmp/d.log" -S "$tmp/st" -K "$tmp/k" -Q "" -U "$tmp/in" -J $((port+11)) -M "$tmp/geo" -g "$tmp/night" -z "$tmp/disp" -V 30 -W 1264 -H 640 -G 1264,640,8,0 & pid=$!
-trap 'kill $pid; sleep 1; cp "$tmp/d.log" /tmp/disp_d.log' EXIT; sleep 2
+trap 'kill $pid; sleep 1; rm -rf "$tmp"' EXIT; sleep 2
 DISP="$tmp/disp" NIGHT="$tmp/night" STAT="$tmp/st" python3 - $port 3939 "$here/test/loopback_client.py" <<'P'
 import sys, os, time, plistlib
 src = open(sys.argv[3]).read(); exec(src[:src.index('\nc1 = Conn()')])
