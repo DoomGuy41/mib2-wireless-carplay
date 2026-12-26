@@ -4,7 +4,29 @@ Wireless CarPlay running **on the head unit itself**, with no dongle or adapter.
 VW Discover Pro, train `MHI2_ER_VWG13_K4525`, MU 1367 (QNX, Tegra 3). Other trains are untested; the Bluetooth part is
 tied to exact binary hashes and refuses to load anywhere else.
 
-## State
+> **This is a fork** of [devkapa/mib2-wireless-carplay](https://github.com/devkapa/mib2-wireless-carplay). The Bluetooth module, the iAP2
+> engine, the CarPlay receiver and the cluster functions are devkapa's work. This fork adds a settings page on the unit,
+> an SD card installer for M.I.B., and fixes found while running it in a second car.
+
+## What this fork adds
+
+| Change | State |
+|---|---|
+| Rows on App-Connect > Settings: wireless CarPlay on/off, start by itself, CarPlay visible behind pop-ups | in use in the car |
+| Rows for the picture: side of the CarPlay bar, 30/60 images, resolution, icon size, light or dark | in use in the car; each value tried on the emulated unit only |
+| After ignition off and on, the car calls the phone again. Before, it stayed on "opening CarPlay": a lost Bluetooth link kept its last stage, and a phone that was only on the Wi-Fi counted as a running attempt | in use in the car; checked step by step on the emulated unit |
+| Bluetooth module in place before the car's Bluetooth starts, from the card's own starter; waits for the hotspot instead of a fixed time | in use in the car; timed on the emulated unit |
+| Turn symbols when the app names no kind of turn (from angle, text, lanes); the car now announces room for 50 turns | host-tested |
+| The album line on the cluster stays empty, it often repeated the title | in use in the car |
+| K4525's shell passes SIGTERM on to its process group: scripts are now ended with `kill -9` | emulated unit |
+| The six HMI classes that are not here can be made from your own unit's software (`settings-card/patch/`) | in use in the car |
+
+"In use in the car" is about the version **before** the merge with devkapa's changes of 26 December 2026. The merged code in this branch
+builds and passes its host tests, but has not run in a car or on the emulated unit yet. How to build the card: `settings-card/README.md`.
+
+## State of the original project
+
+This is devkapa's own table, about his car.
 
 | Feature | State |
 |---|---|
@@ -34,6 +56,7 @@ others report that it sends no turns, while the press reported cluster support i
 | `receiver/` | the AirPlay/CarPlay receiver: pairing, encrypted control, H.264 to the unit's decoder, audio, touch, install scripts |
 | `receiver/perm/` | the permanent install: start gate, supervisor, installer, uninstaller |
 | `hmi/` | Java side in the unit's HMI: status popups, CarPlay screen, keys, cluster text, directions, calls |
+| `settings-card/` | this fork: SD card with installer and starter, class patcher, build script |
 | `pmlink/`, `sdcard/`, `tools/` | path-manager helper, SD card scripts, link-stub generator |
 
 `receiver/ARCHITECTURE.md` has the details. Trial and decision numbers in comments (`D-0xx`) refer to the private lab log.
@@ -42,7 +65,8 @@ others report that it sends no turns, while the press reported cluster support i
 
 No VW firmware, no maps, no extracted keys, no ready-made binaries. Six HMI classes replace or change VW
 classes and are left out, so `hmi/` does not build a complete jar by itself: `CurrentStationInfo`, `PopupHandler`, `AccessImpl`,
-`DefaultCanvasController`, `TelephoneBindingFactoryCarPlay`, `PreferredList`. The ARM builds link against libraries from your own unit.
+`DefaultCanvasController`, `TelephoneBindingFactoryCarPlay`, `PreferredList`. `settings-card/build.sh` makes them from your own unit's
+classes; do not publish the jar that comes out. The ARM builds link against libraries from your own unit.
 Some dry runs need files from your own unit in `unit-files/` (`etc/mm/iap2.cfg`, `mnt/app/eso/hmi/lsd/lsd.sh`).
 
 ## Tests (macOS)
@@ -52,6 +76,8 @@ cd receiver && ./build_host.sh        # C tests + loopback session; needs python
 cd iap2-engine && ./build_host.sh     # iAP2 tests + a simulated phone
 wired-cluster-nav/build.sh            # host tests; the ARM build and the emulated driver need files from your unit
 receiver/test/dryrun_parallel.sh      # installer on a fake unit, 4 shells (needs unit-files/)
+settings-card/test/test_starter.sh    # the card's starter on a fake unit (needs mksh)
+settings-card/test/test_installer.sh  # the card's installer on a fake unit (needs the finished card and unit-files/)
 receiver/test/check_perm.sh           # permanent install on a fake unit (needs unit-files/)
 ```
 

@@ -1,0 +1,14 @@
+#WCAR-BEGIN v3 wireless CarPlay and App-Connect settings (skipped once if the last start with it did not last 90 s)
+wcar_j=/mnt/app/eso/hmi/lsd/jars/ClusterText.jar
+wcar_m=/mnt/persist/var/wcar.try
+if [ "$RUN_MODE" = swdl ]; then
+  :   # firmware update mode stays completely stock
+elif [ -f $wcar_m ]; then
+  rm -f $wcar_m
+  echo "[wcar] last start did not complete: stock HMI this time"
+elif [ -f $wcar_j ] && : > $wcar_m; then
+  BOOTCLASSPATH="$BOOTCLASSPATH -Xbootclasspath/p:$wcar_j"
+  ( sleep 90; rm -f $wcar_m ) &
+  [ -f /mnt/app/wcarui/ui.sh ] && ( /bin/sh /mnt/app/wcarui/ui.sh < /dev/null > /dev/null 2>&1 & )
+fi
+#WCAR-END
