@@ -102,7 +102,7 @@ grep -q 'timing: phone address taken from the control connection (IPv4)' "$tmp/d
 [ "$(grep -c 'timing: negotiated with the phone before the SETUP reply' "$tmp/daemon.log")" -ge 2 ] \
   || { echo "timing: negotiation did not complete before SETUP replies"; grep 'timing:' "$tmp/daemon.log" | head -20; exit 1; }
 grep -q 'timing: negotiate FAILED' "$tmp/daemon.log" && { echo "timing: a negotiation failed against the loopback responder"; exit 1; }
-grep -q 'GET /info: profile livi srcvers 950.7.1 features 0x61_5653AEE2 statusFlags 4; display 800x480 px, 142x85 mm (0.177 mm/px default), features 0xA, viewAreas; modes; audioFormats 9 (LIVI PCM 0xC3FC/0x4154 + Opus 0x70000000 out, 8 latencies + 102 media AAC-LC 0x800000 and its latency; mic in Opus 0x70004154 on default/telephony/speechRecognition); bluetoothIDs \[1\]; keepAlive false/false (LIVI)' "$tmp/daemon.log" \
+grep -q 'GET /info: profile livi srcvers 950.7.1 features 0x61_5653AEE2 statusFlags 4; display 800x480 px, 142x85 mm (from the HMI), features 0xA, viewAreas; modes; audioFormats 9 (LIVI PCM 0xC3FC/0x4154 + Opus 0x70000000 out, 8 latencies + 102 media AAC-LC 0x800000 and its latency; mic in Opus 0x70004154 on default/telephony/speechRecognition); bluetoothIDs \[1\]; keepAlive false/false (LIVI)' "$tmp/daemon.log" \
   || { echo "info: display/audio summary line missing or wrong"; grep 'GET /info:' "$tmp/daemon.log" | head -2; exit 1; }
 grep -q 'profile: livi (srcvers 950.7.1, TXT features 0x44540380,0x61 flags 0x4, /info features 0x61_5653AEE2) - default' "$tmp/daemon.log" \
   || { echo "profile: default LIVI identity line missing"; grep 'profile:' "$tmp/daemon.log"; exit 1; }

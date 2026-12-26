@@ -372,7 +372,7 @@ check "K: iap2btd started with --start (D-058)"  "grep -q -- '--start $K/shmem/w
 check "K: start file published"                  "grep -qx 'ip=fe80::5eff:fe00:b301' '$K/start_seen.txt' && grep -qx 'port=5100' '$K/start_seen.txt' && grep -qx 'deviceid=02:00:5E:00:B3:01' '$K/start_seen.txt' && grep -qx 'publickey=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' '$K/start_seen.txt' && grep -qx 'srcvers=320.17.3' '$K/start_seen.txt'"
 check "K: uninstall removed the start file"      "[ ! -e '$K/shmem/wcar_start.txt' ]"
 check "K: start data logged"                     "grep -q 'start: CarPlayStartSession data ready (ip=fe80::5eff:fe00:b301 port=5100 deviceid=02:00:5E:00:B3:01 pk 64 hex srcvers=320.17.3)' '$L'"
-check "K: address resolved BEFORE the hotspot"   "python3 -c \"import sys;l=open('$L').read(); sys.exit(0 if l.index('bt: using 48:A9') < l.index('hotspot: uap0 now') else 1)\""
+check "K: address resolved BEFORE the hotspot"   "python3 -c \"import sys;l=open('$L').read(); sys.exit(0 if l.index('bt: using 02:00') < l.index('hotspot: uap0 now') else 1)\""
 check "K: car BT name from btstack -> iap2btd"   "grep -q \"bt: car Bluetooth name from btstack: 'VW BT 1234'\" '$L' && grep -q -- '--name VW BT 1234' '$K/w2/iap2btd.args'"
 check "K: pf rules inserted before the block"    "python3 -c \"import sys;l=open('$K/w2/pf_wcar.conf').read(); i=l.index('port { 5100, 47000:47031 }'); j=l.index('block in quick on '+chr(36)+'wlan_if from any to ('); sys.exit(0 if i < j and l.count('47000:47031')==2 else 1)\""
 check "K: pf loaded filter-only (-R) and logged" "grep -q -- '^-R -f .*pf_wcar.conf' '$K/pfctl.calls' && grep -q 'pf: hotspot rules loaded' '$L'"

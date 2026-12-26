@@ -141,7 +141,7 @@ static int build_last(void *ctx, void *pkt)
         csm_u16(&w, 3, 128);
         csm_u16(&w, 4, 128);
         csm_u16(&w, 5, 128);
-        csm_u16(&w, 6, 0);
+        csm_u16(&w, 6, IAP2_RG_CAP);
         csm_u16(&w, 7, 64);
         csm_u16(&w, 8, IAP2_LANE_SETS);
         if (!w.err && s_blob(ctx, pkt, 30, b + 6, (unsigned)(w.len - 6)) == 0) g_added |= 4;

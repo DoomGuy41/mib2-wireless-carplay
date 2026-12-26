@@ -55,6 +55,27 @@ public class ClusterTest {
         }
         check(ok, "every input gives a valid element and one of 16 directions");
 
+        // apps that name no kind of turn: angle, text, lanes
+        String[][] say = {{"Tournez \u00e0 droite sur Rue de la Rive Gauche", "Rue de la Rive Gauche", "13/192"}, {"Tournez l\u00e9g\u00e8rement \u00e0 gauche", "", "13/32"},
+            {"Au rond-point, prenez la 2e sortie", "", "21/0"}, {"Au rond-point, prenez la premi\u00e8re sortie", "", "21/192"}, {"At the roundabout, take the 3rd exit", "", "21/64"},
+            {"Prenez la sortie \u00e0 droite", "", "15/224"}, {"Take the exit", "", "15/224"}, {"Serrez \u00e0 droite", "", "19/224"}, {"Keep left", "", "19/32"},
+            {"Faites demi-tour", "", "25/128"}, {"Continuez tout droit", "", "11/0"}, {"Turn left onto Right Bank Road", "Right Bank Road", "13/64"},
+            {"Vous \u00eates arriv\u00e9", "", "3/0"}, {"Arriv\u00e9e \u00e0 droite", "", "3/192"}, {"Rue du Petit Pas d'\u00c2ne", "Rue du Petit Pas d'\u00c2ne", "null"},
+            {"Rue de la Rive Gauche", "", "null"}, {"Right Bank Road", "", "null"}, {"", "", "null"}};
+        for (int i = 0; i < say.length; i++) {
+            int[] r = ManeuverGuess.of(-1, none, say[i][0], say[i][1], "", false);
+            String g = r == null ? "null" : r[0] + "/" + r[1];
+            check(g.equals(say[i][2]), "text " + i + " -> " + g + ", wanted " + say[i][2]);
+        }
+        int[] ga = ManeuverGuess.of(0, 90, "Rue X", "Rue X", "", false), gr = ManeuverGuess.of(1, -90, "Rue X", "Rue X", "", false),
+                gl = ManeuverGuess.of(-1, none, "", "", "0,0,-32768,-90;1,2,90,90", false), gm = ManeuverGuess.of(-1, none, "", "", "0,1,-90,-90;1,2,90,90", false);
+        check(ga[0] == 13 && ga[1] == 192 && gr[0] == 21 && gr[1] == 64 && gl[0] == 13 && gl[1] == 192 && gm == null, "angle, roundabout angle, one marked lane; two marked directions say nothing");
+        Rec go = new Rec();
+        ClusterNav gn = new ClusterNav(go);
+        String gt = route(1, 200, 3, 0, 0, none, "Rue du Petit Pas", -1, -1);
+        gn.step(RouteFeed.parse(gt.substring(0, gt.lastIndexOf("version=")) + "m1_desc=Tournez \u00e0 gauche sur Rue du Petit Pas\n" + gt.substring(gt.lastIndexOf("version="))), true, 1000, l);
+        check(go.last.rowKey().startsWith("13/64") && go.last.turnTo.equals("Rue du Petit Pas") && log.indexOf("by text") > 0 && log.indexOf("Petit") < 0, "a turn without its kind gets its arrow from the text, the log no name: " + go.last.rowKey());
+
         check(RouteFeed.parse("live=1\nstate=1\n") == null, "incomplete route file is ignored");
         Rec out = new Rec();
         ClusterNav n = new ClusterNav(out);

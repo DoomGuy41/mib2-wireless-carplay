@@ -514,13 +514,20 @@ public class FeedbackTest {
                     && BtDsi.autoStep(0x10022, true, false, 2000L + settle - 1L) == BtDsi.AUTO_NONE,
                     "btout: just connected -> the phone gets the settle time to open iAP2 itself");
             check(BtDsi.autoStep(0x10022, true, false, 2000L + settle) == BtDsi.AUTO_REQUEST, "btout: up the settle time, no link -> one request");
-            check(BtDsi.autoStep(0x10022, true, false, 60000L) == BtDsi.AUTO_NONE, "btout: once per Bluetooth connection");
-            check(BtDsi.autoStep(0, true, false, 61000L) == BtDsi.AUTO_NONE && BtDsi.autoStep(0x2, true, false, 62000L) == BtDsi.AUTO_NONE
-                    && BtDsi.autoStep(0x2, true, false, 62000L + settle) == BtDsi.AUTO_REQUEST, "btout: a new connection asks again");
+            long gap = BtDsi.AUTO_GAP_MS, t0 = 2000L + settle;
+            check(BtDsi.autoStep(0x10022, true, false, t0 + gap - 1L) == BtDsi.AUTO_NONE
+                    && BtDsi.autoStep(0x10022, true, false, t0 + gap) == BtDsi.AUTO_REQUEST, "btout: no answer -> asked again after the gap");
+            int asks = 2;
+            for (int i = 2; i < 60; i++) asks += BtDsi.autoStep(0x10022, true, false, t0 + gap * i);
+            check(asks == BtDsi.AUTO_TRIES, "btout: limited tries per connection");
+            check(BtDsi.autoStep(0, true, false, 9061000L) == BtDsi.AUTO_NONE && BtDsi.autoStep(0x2, true, false, 9062000L) == BtDsi.AUTO_NONE
+                    && BtDsi.autoStep(0x2, true, false, 9062000L + settle) == BtDsi.AUTO_REQUEST, "btout: a new connection asks again");
             BtDsi.autoReset();
             check(BtDsi.autoStep(0x2, true, false, 0L) == BtDsi.AUTO_NONE && BtDsi.autoStep(0x2, true, true, 1000L) == BtDsi.AUTO_NONE
-                    && BtDsi.autoStep(0x2, true, false, 30000L) == BtDsi.AUTO_NONE,
-                    "btout: an iAP2 link during the connection settles it (the phone opened it, or a session ran)");
+                    && BtDsi.autoStep(0x2, true, true, 900000L) == BtDsi.AUTO_NONE,
+                    "btout: nothing is asked while the link or a session is up");
+            check(BtDsi.autoStep(0x2, true, false, 900000L + settle - 1L) == BtDsi.AUTO_NONE
+                    && BtDsi.autoStep(0x2, true, false, 900000L + settle) == BtDsi.AUTO_REQUEST, "btout: the session is lost while Bluetooth stays: asked again");
             BtDsi.autoReset();
             check(BtDsi.autoStep(0x2, false, false, 0L) == BtDsi.AUTO_NONE && BtDsi.autoStep(0x2, false, false, 9000L) == BtDsi.AUTO_NONE
                     && BtDsi.autoStep(0x2, true, false, 9500L) == BtDsi.AUTO_REQUEST, "btout: not allowed (cable, wcarhmi off) waits, then asks");
@@ -532,11 +539,43 @@ public class FeedbackTest {
             check(BtDsi.requestIap("02:00:5e:0e:1a:38", "test", quiet) && "02005E0E1A38\n".equals(WcarHmiBridge.readSmall(rf.getPath())),
                     "btout: the request is the BD_ADDR as 12 hex digits, display order (libbtiap co_read_request)");
             rf.delete();
+            {   // 26/12/2026, ignition off and on: the phone is on the Wi-Fi by itself, iap2btd's stage is back at 1
+                ChainState csW = new ChainState();
+                StatusV2 arm = StatusV2.parse("proto=2\nsrc=arm\nrun=1\nseq=9\nhb=9\nstage=5\nerr=\nversion=x\n");
+                StatusV2 b1 = StatusV2.parse("proto=2\nsrc=bt\nrun=1\nseq=9\nhb=9\nstage=1\nlink=0\nerr=\nversion=x\n");
+                StatusV2 b4 = StatusV2.parse("proto=2\nsrc=bt\nrun=1\nseq=10\nhb=10\nstage=4\nlink=1\nerr=\nversion=x\n");
+                ChainState.View vW = csW.update(arm, b1, StatusV2.ABSENT, 1000L);
+                check(vW.stage == StatusV2.ARMED && vW.wifiOnly && vW.attemptStart < 0L, "chain: only on the Wi-Fi is not an attempt");
+                vW = csW.update(arm, b4, StatusV2.ABSENT, 2000L);
+                check(vW.stage == StatusV2.JOINED && !vW.wifiOnly, "chain: with the Bluetooth part done it is JOINED");
+            }
             check(!BtDsi.requestIap("a0:52", "test", quiet) && !rf.exists(), "btout: a malformed address writes nothing");
             BtDsi.noout = true;
             check(!BtDsi.requestIap("02:00:5e:0e:1a:38", "test", quiet) && !rf.exists(), "btout: marker wcarhmi.nobtout writes nothing");
             BtDsi.noout = false;
             BtDsi.CONNECT_REQ = saved;
+        }
+        // ---------------- first connection: no remembered phone yet
+        {
+            long g = BtDsi.FIRST_GAP_MS;
+            BtDsi.firstReset();
+            check(BtDsi.firstStep(0x10002, true, false, 4000L - BtDsi.AUTO_SETTLE_MS) == BtDsi.AUTO_NONE && BtDsi.firstStep(0x10002, true, false, 4000L) == BtDsi.AUTO_REQUEST,
+                    "first: asks after the settle time");
+            check(BtDsi.firstStep(0x10002, true, false, 4000L + g - 1L) == BtDsi.AUTO_NONE
+                    && BtDsi.firstStep(0x10002, true, false, 4000L + g) == BtDsi.AUTO_REQUEST, "first: asks again after the gap");
+            int n = 2;
+            for (int i = 2; i < 40; i++) n += BtDsi.firstStep(0x10002, true, false, 4000L + g * i);
+            check(n == BtDsi.FIRST_TRIES, "first: limited tries per connection");
+            check(BtDsi.firstStep(0, true, false, 9000000L) == BtDsi.AUTO_NONE && BtDsi.firstStep(0x10000, true, false, 9001000L) == BtDsi.AUTO_NONE
+                    && BtDsi.firstStep(0x10000, true, false, 9005000L) == BtDsi.AUTO_REQUEST, "first: a new connection (media only) asks again");
+            check(BtDsi.firstStep(0x10000, true, true, 9006000L) == BtDsi.AUTO_NONE && BtDsi.firstStep(0x10000, true, false, 9900000L) == BtDsi.AUTO_NONE,
+                    "first: an iAP2 link settles it");
+            BtDsi.firstReset();
+            check(BtDsi.firstStep(2, false, false, 0L) == BtDsi.AUTO_NONE && BtDsi.firstStep(2, false, false, 9000L) == BtDsi.AUTO_NONE
+                    && BtDsi.firstStep(2, true, false, 9500L) == BtDsi.AUTO_REQUEST, "first: not allowed (cable) waits, then asks");
+            check(BtDsi.better(0x10000, 0) && BtDsi.better(0x10002, 0x10000) && !BtDsi.better(0x10000, 2) && !BtDsi.better(0, 0) && !BtDsi.better(2, 0x10002),
+                    "first: the hands-free phone wins over a media-only one");
+            BtDsi.firstReset();
         }
         // ---------------- D-090: the phone's carrier for the cluster (iap2btd --comms file)
         {

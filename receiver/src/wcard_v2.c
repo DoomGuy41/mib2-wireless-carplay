@@ -471,6 +471,57 @@ static u32 kv_u32(const char *b, const char *key)
     }
     return 0;
 }
+/* The owner's CarPlay settings (-z file, written by the HMI's settings page): bar=0..3 (automatic, left, right, bottom),
+ * res=0..2 (the canvas size, 3/4, 5/4: the picture is scaled into the same window), size=0..2 (normal, large, small: the
+ * physical size told to the phone, which picks its icon scale from it), fps=30|60, look=0..2 (lights, light, dark). */
+static const char *g_dispfile = "";
+static u32 g_base_mmw, g_base_mmh;              /* the real size of the canvas in mm (0 = not known) */
+static int g_opt[4] = {1, 0, 0, 0};             /* bar, res, size, fps as applied (fps 0 = the -V value) */
+static u32 g_fps_arg;
+static int g_mdns_on;
+static int small_int(const char *path, const char *key, int dflt, int *found);
+static int opt_in(const char *key, int dflt, int max) { int v = g_dispfile[0] ? small_int(g_dispfile, key, dflt, 0) : dflt; return v < 0 || v > max ? dflt : v; }
+static void disp_read(int o[4])
+{
+    o[0] = opt_in("bar", 1, 3); o[1] = opt_in("res", 0, 2); o[2] = opt_in("size", 0, 2);
+    o[3] = opt_in("fps", 0, 60); if (o[3] != 30 && o[3] != 60) o[3] = 0;
+}
+static u32 mul16(u32 v, u32 num, u32 den) { return (v * num / den + 8) / 16 * 16; }     /* whole video blocks */
+static void disp_apply(void)
+{
+    static const u32 num[3] = {1, 3, 5}, den[3] = {1, 4, 4}, mm[3] = {100, 70, 140};
+    u32 w = g_win_w, h = g_win_h, mw = g_base_mmw, mh = g_base_mmh;
+    if (!mw || !mh) { mw = (w * 177 + 500) / 1000; mh = (h * 177 + 500) / 1000; }
+    if (g_opt[1]) { w = mul16(w, num[g_opt[1]], den[g_opt[1]]); h = mul16(h, num[g_opt[1]], den[g_opt[1]]); }
+    g_cfg.bar = g_opt[0];
+    g_cfg.disp_w = w; g_cfg.disp_h = h;
+    g_cfg.disp_mm_w = (mw * mm[g_opt[2]] + 50) / 100; g_cfg.disp_mm_h = (mh * mm[g_opt[2]] + 50) / 100;
+    g_cfg.max_fps = g_opt[3] ? (u32)g_opt[3] : g_fps_arg;
+    cphid_set_window((int)g_win_w, (int)g_win_h);
+    cphid_set_display((int)w, (int)h);
+    wlog("display settings: bar %d, %ux%u px shown in %ux%u, %ux%u mm, %u fps\n", g_opt[0], w, h, g_win_w, g_win_h, g_cfg.disp_mm_w, g_cfg.disp_mm_h, g_cfg.max_fps ? g_cfg.max_fps : 30);
+}
+static void drop(int i, const char *why);
+/* a change counts once it has stood for 4 s (several taps in a row = one change). The phone reads these values only when a
+ * session starts, so a running session is ended cleanly and the phone, still on the car's Wi-Fi, is asked back at once. */
+static void disp_poll(long now)
+{
+    static long last, since, kick;
+    static int seen[4] = {-1, 0, 0, 0};
+    if (!g_dispfile[0] || (now - last < 1000 && now >= last)) return;
+    last = now;
+    if (kick && now - kick >= 2000) { kick = 0; if (g_mdns_on) wlog("display settings: %s\n", mdns_kick(now)); }
+    int o[4]; disp_read(o);
+    if (memcmp(o, seen, sizeof(o))) { memcpy(seen, o, sizeof(o)); since = now; }
+    if (!memcmp(o, g_opt, sizeof(o)) || now - since < 4000) return;
+    memcpy(g_opt, o, sizeof(o));
+    disp_apply();
+    if (!any_session()) return;
+    for (int i = 0; i < MAX_CONN; i++)
+        if (g_slot[i].fd >= 0 && (g_slot[i].c.ss.setup_done || g_slot[i].c.encrypted)) { g_slot[i].c.ss.teardown_seen = 1; drop(i, "display settings changed"); }
+    kick = now;
+}
+
 static void hmi_geom_poll(long now)
 {
     static long last = -100000L;
@@ -493,11 +544,10 @@ static void hmi_geom_poll(long now)
         g_hmi_geom_loaded = 1;
         return;
     }
-    g_cfg.disp_w = w; g_cfg.disp_h = h;
-    if (mmw > 0 && mmh > 0 && mmw < 2000 && mmh < 2000) { g_cfg.disp_mm_w = mmw; g_cfg.disp_mm_h = mmh; }
+    if (mmw > 0 && mmh > 0 && mmw < 2000 && mmh < 2000) { g_base_mmw = mmw; g_base_mmh = mmh; }
     g_win_w = w; g_win_h = h; g_win_x = (int)x; g_win_y = (int)y;
     g_hmi_geom_loaded = 1;
-    cphid_set_display((int)w, (int)h);                 /* touch range = the display announced in /info */
+    disp_apply();                                      /* /info size, touch range */
     wlog("hmi geometry (stage H2): display %ux%u, %ux%u mm, decoder window %ux%u at %u,%u (from %s)\n",
          w, h, g_cfg.disp_mm_w, g_cfg.disp_mm_h, w, h, x, y, g_hmi_geom_file);
 }
@@ -1733,8 +1783,13 @@ static void night_poll(long now)
     if (!g_nightfile[0] || (now - last < 1000 && now >= last)) return;
     last = now;
     int found;
+    static int car_night;                                /* the last known state of the car's lights */
     int night = small_int(g_nightfile, "night", 0, &found) ? 1 : 0;
-    if (!found) return;
+    if (found) car_night = night;
+    int look = opt_in("look", 0, 2), owner = look || g_cfg.look;
+    g_cfg.look = look;
+    if (!found && !owner) return;
+    night = look ? look == 2 : car_night;                /* the owner's choice wins over the car's lights */
     g_cfg.night = night;
     if (!any_session() || g_ev.aux < 0 || night == g_night_sent) return;
     char uuid[37];
@@ -2143,6 +2198,7 @@ int main(int argc, char **argv)
             else if (f == 'o') g_cfg.noopus = !strcmp(v, "off");         /* D-082 /info Opus outputs: on (default) | off */
             else if (f == 'q') g_cfg.noopusin = !strcmp(v, "off");       /* D-084 /info Opus microphone inputs: on (default) | off */
             else if (f == 'u') g_cfg.legacy_wire = !strcmp(v, "legacy"); /* D-083 wire details: parity (default) | legacy */
+            else if (f == 'z') g_dispfile = v;                   /* the owner's CarPlay settings file ("" = off) */
             else if (f == 'V') g_cfg.max_fps = (u32)atoi(v) == 60 ? 60u : 30u;   /* D-075 /info maxFPS: 30 or 60 */
             else if (f == 'b') btmac_arg = v;                    /* D-066 car BT MAC override (host tests) */
             else if (f == 'U') g_input_file = v;                 /* D-068 input seam path (host tests) */
@@ -2272,6 +2328,9 @@ int main(int argc, char **argv)
         wlog("media: decoder window %ux%u at %d,%d (-G %s)\n", g_win_w, g_win_h, g_win_x, g_win_y, geom);
     }
     cfg_finish();
+    g_fps_arg = g_cfg.max_fps;
+    disp_read(g_opt);
+    disp_apply();
     hmi_geom_poll(now_ms());                    /* the HMI usually published it long before we start */
     char pkhex[65];                             /* PUBLIC long-term key: install.sh hands it to 4301 */
     for (int i = 0; i < 32; i++) { pkhex[2 * i] = "0123456789abcdef"[g_cfg.pk[i] >> 4]; pkhex[2 * i + 1] = "0123456789abcdef"[g_cfg.pk[i] & 15]; }
@@ -2401,6 +2460,7 @@ int main(int argc, char **argv)
         audreq_poll(now);
         btstage_poll(now);
         hmi_geom_poll(now);
+        disp_poll(now);
         cpin_poll(now);
         /* Track B: the NTP client polls from the timing socket, the status heartbeat keeps
          * the producer file fresh, and the content seam drains into the stock outputs */

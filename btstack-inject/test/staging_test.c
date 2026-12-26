@@ -405,7 +405,7 @@ int main(void)
         char out[256];
         CHECK(pipe(pfd) == 0);
         g_log_fd = pfd[1];
-        static const uint8_t hci[6] = { 0x01, 0xB3, 0xD9, 0xD2, 0xA9, 0x48 };
+        static const uint8_t hci[6] = { 0x01, 0xB3, 0x00, 0x5E, 0x00, 0x02 };
         memcpy(bt + BT_BDADDR_OFF, hci, 6);
         CHECK(log_local_bdaddr() == 1);
         memset(bt + BT_BDADDR_OFF, 0, 6);
@@ -466,7 +466,7 @@ int main(void)
     {
         static const uint8_t want[] = {
             0x11,0x07, 0xFF,0xCA,0xCA,0xDE,0xAF,0xDE,0xCA,0xDE,0xDE,0xFA,0xCA,0xDE,0x00,0x00,0x00,0x00,
-            0x0B,0x09, 'V','W',' ','B','T',' ','1','4','6','4',
+            0x0B,0x09, 'V','W',' ','B','T',' ','0','0','0','0',
             0x02,0x0A, 0x04,
         };
         static uint8_t eir[BTIAP_EIR_LEN];

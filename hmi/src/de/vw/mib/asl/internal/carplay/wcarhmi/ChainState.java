@@ -24,6 +24,7 @@ public final class ChainState {
     public static final class View {
         public int stage;
         public String error;     // null = no new error this poll
+        public boolean wifiOnly; // the phone is on the car's Wi-Fi, but nothing has begun over Bluetooth
         public boolean wired;    // iPhone on USB (mm-ipod running) per install.sh
         public boolean media;    // wcard_v2 reports a rendered media path
         public boolean audio;    // D-069: wcard_v2 main audio stream is playing PCM now
@@ -118,7 +119,10 @@ public final class ChainState {
             if (this.arm.snap.stage == StatusV2.OFF) {
                 st = StatusV2.OFF;
             } else if (this.arm.snap.stage > st) {
-                st = this.arm.snap.stage;
+                // "a phone is on the Wi-Fi" alone is no attempt: iPhones join a known network by themselves. Counted as one,
+                // it kept the car from calling the phone over Bluetooth, and nothing ever happened (26/12/2026)
+                v.wifiOnly = this.arm.snap.stage == StatusV2.JOINED && st < StatusV2.BT_LINK;
+                st = v.wifiOnly ? StatusV2.ARMED : this.arm.snap.stage;
             }
             v.wired = this.arm.snap.wired;
         }

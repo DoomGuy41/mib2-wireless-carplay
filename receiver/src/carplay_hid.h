@@ -39,6 +39,8 @@ void cphid_set_sender(cphid_sender_fn fn);
 void cphid_register(void (*log)(const char *, ...), const char *device_uuid, int disp_w, int disp_h);
 /* the display size changed (HMI geometry): re-patch the touch logical range announced in the next /info */
 void cphid_set_display(int disp_w, int disp_h);
+/* the window on the car's screen the touches come from, when the phone's picture is scaled into it (default: same size) */
+void cphid_set_window(int win_w, int win_h);
 
 /* media device indices (descriptor order) */
 #define CPHID_MEDIA_PLAY       1

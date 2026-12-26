@@ -62,6 +62,7 @@ public final class WcarHmiBridge implements Runnable {
     static boolean TEL_ENABLED = true;    /* D-097 calls/recents on the cluster; a LinkageError switches it off once */
     static boolean D079_ENABLED = true;   /* host tests switch nav/night/gps off (no navigation/datapool there) */
     static boolean FPS_ENABLED = true;    /* host tests switch the HMI frame-rate change off (no HMI widgets there) */
+    static boolean ROWS_ENABLED = true;    /* own rows on the App-Connect settings page */
     static boolean BTSPI_ENABLED = true;   /* D-074 Bluetooth CarPlay mode; a LinkageError switches it off once */
     static boolean PROBE_ENABLED = true;   /* D-072 display probe; a LinkageError switches it off once */
     static DisplayProbe.Source PROBE_SOURCE;   /* host test only; null on the car = DisplayProbe.read() */
@@ -71,7 +72,9 @@ public final class WcarHmiBridge implements Runnable {
     private static String lastTouchSummary = "";
     private static long lastTouchSummaryAt;
     static String RAMLOG = "/dev/shmem/wcarhmi.log";
-    static long START_DELAY_MS = 60000L;
+    static long START_DELAY_MS = 60000L;     /* at most; the first poll comes as soon as the interface is up (ready()) */
+    static long START_SETTLE_MS = 3000L;
+    static long GRACE_MS = 120000L;         /* errors while the unit is still starting do not count */
     static long POLL_MS = 1000L;
     static Gate GATE_OVERRIDE;      /* host test only; null on the car = StockGate */
     static FeedbackSink SINK_OVERRIDE;   /* host test only; null on the car = AslFeedbackSink */
@@ -223,6 +226,20 @@ public final class WcarHmiBridge implements Runnable {
         }
     }
 
+    /** the interface shows its first page and its task queues exist: everything this class uses is there (60 s by the clock was
+     *  the old rule) */
+    static boolean ready() {
+        try {
+            return de.vw.mib.asl.framework.internal.framework.ServiceManager.aslThreadSwitch != null
+                    && de.vw.mib.desktop.internal.common.ServiceManager.bundleContext != null
+                    && de.vw.mib.hmi.internal.ServiceManagerCommon.hmiThreadInvoker != null
+                    && de.vw.mib.desktop.internal.common.ServiceManager.desktopManager != null
+                    && de.vw.mib.desktop.internal.common.ServiceManager.desktopManager.getCurrentViewHandler() != null;
+        } catch (Throwable t) {
+            return false;                            // host tests and an interface that is not that far
+        }
+    }
+
     static String red(String s) {
         if (s == null) {
             return "<null>";
@@ -252,11 +269,20 @@ public final class WcarHmiBridge implements Runnable {
         private SimScript2 script;
 
         public void run() {
+            final long born = System.currentTimeMillis();
             try {
-                Thread.sleep(START_DELAY_MS);
+                long left = START_DELAY_MS;
+                while (left > 0L && !ready()) {
+                    Thread.sleep(left < 1000L ? left : 1000L);
+                    left -= 1000L;
+                }
+                if (left > 0L) {
+                    Thread.sleep(left < START_SETTLE_MS ? left : START_SETTLE_MS);
+                }
             } catch (Throwable t) {
                 return;
             }
+            log("start: first look " + (System.currentTimeMillis() - born) / 1000L + " s after the interface's CarPlay part");
             final WcarHmiBridge.Logger logger = new WcarHmiBridge.Logger();
             final StockGate stock = GATE_OVERRIDE == null ? new StockGate() : null;
             final Gate gate = stock != null ? (Gate) stock : GATE_OVERRIDE;
@@ -388,6 +414,16 @@ public final class WcarHmiBridge implements Runnable {
                             }
                         }
                     }
+                    if (ROWS_ENABLED) {
+                        try {   // own tick boxes on App-Connect > Settings
+                            SettingsRows.tick(this.on);
+                        } catch (LinkageError e) {
+                            ROWS_ENABLED = false;
+                            log("settings rows: disabled (" + e + ")");
+                        } catch (Throwable t) {
+                            log("settings rows: " + t);
+                        }
+                    }
                     if (NOTICE_ENABLED) {
                         try {   // D-107: the "Safety message at start" tick box on the Screen settings page
                             SafetyNoticeRow.tick(this.on && !anyExists(SafetyNotice.STOCK));
@@ -470,6 +506,7 @@ public final class WcarHmiBridge implements Runnable {
                             log("btspi: disabled (" + e + ")");
                         }
                     }
+                    SettingsRows.stage = v.stage;
                     if (v.stage != lastStage || v.error != null) {
                         log("stage " + v.stage + " (" + StatusV2.stageName(v.stage) + ")"
                                 + (v.error != null ? " err=" + v.error : "")
@@ -488,6 +525,8 @@ public final class WcarHmiBridge implements Runnable {
                                 BtDsi.watch(phone, logger, now);   // D-085: read-only reconnect facts (bt-watch lines)
                                 // D-088: connected by the car, no iAP2 link after a few seconds -> libbtiap opens it
                                 BtDsi.autoConnect(phone, this.on && gateIdle && !v.wired, v.stage >= StatusV2.BT_LINK, logger, now);
+                            } else if (BTSPI_ENABLED && stock != null && !this.nobtspi) {
+                                BtDsi.firstConnect(this.on && gateIdle && !v.wired, v.stage >= StatusV2.BT_LINK, logger, now);
                             }
                             long ir = BtDsi.ignitionRefusedAt;
                             if (ir >= 0L) {
@@ -603,7 +642,10 @@ public final class WcarHmiBridge implements Runnable {
                     }
                     this.errors = 0;
                 } catch (Throwable t) {
-                    this.errors++;
+                    long age = System.currentTimeMillis() - born;
+                    if (age > GRACE_MS || age < 0L || this.errors == 0) {
+                        this.errors++;
+                    }
                     log("poll error " + this.errors + ": " + t);
                     if (this.errors >= MAX_CONSECUTIVE_ERRORS) {
                         log("too many errors - stage H stops");

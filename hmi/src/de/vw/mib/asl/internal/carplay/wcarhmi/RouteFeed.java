@@ -10,8 +10,8 @@ final class RouteFeed {
     static String WIRED = "/dev/shmem/wcar_rgw.txt";
 
     static final class Man {
-        int idx = -1, type = -1, side = -1, angle = ManeuverMap.NO_ANGLE, dist = -1;
-        String after = "", exit = "";
+        int idx = -1, type = -1, side = -1, junction = -1, angle = ManeuverMap.NO_ANGLE, dist = -1;
+        String after = "", exit = "", desc = "";
     }
 
     static final class Route {
@@ -87,6 +87,10 @@ final class RouteFeed {
                     m.type = num(v);
                 } else if (f.equals("side")) {
                     m.side = num(v);
+                } else if (f.equals("junction")) {
+                    m.junction = num(v);
+                } else if (f.equals("desc")) {
+                    m.desc = v.trim();
                 } else if (f.equals("angle")) {
                     m.angle = num(v);
                 } else if (f.equals("dist_m")) {

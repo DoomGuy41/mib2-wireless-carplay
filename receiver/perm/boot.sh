@@ -68,7 +68,7 @@ start_stack() {
   IPID=$!; blog "t=${T}s start $STARTS (pid $IPID)"
 }
 stop_stack() {
-  stack_on && kill "$IPID" 2>/dev/null
+  stack_on && kill -9 "$IPID" 2>/dev/null   # never SIGTERM a shell here: it would reach the whole unit
   /bin/sh "$RUN/w2/uninstall.sh" "$RUN/w2" > /dev/null 2>&1
   IPID=""; blog "t=${T}s stopped"
 }

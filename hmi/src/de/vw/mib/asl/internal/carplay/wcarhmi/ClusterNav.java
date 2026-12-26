@@ -66,7 +66,7 @@ final class ClusterNav {
     private Shown shown;                            // null = nothing of ours on the cluster
     private boolean leftTraffic;                    // the phone does not send the side with every turn
     private long lastTurnAt;
-    private String said = "";
+    private String said = "", guess = "", saidGuess = "";
     private boolean wired;                          // which session the shown directions belong to
     private int held;
 
@@ -122,8 +122,9 @@ final class ClusterNav {
         if (this.shown == null ? s.lanes.length() > 0 : !s.lanes.equals(this.shown.lanes)) {
             l.log("cnav: " + LaneRows.parse(s.lanes).length + " lanes");
         }
-        if (this.shown == null || !s.rowKey().equals(this.shown.rowKey())) {
-            l.log("cnav: turn " + r.man[0].type + (this.leftTraffic ? " (left traffic)" : "") + " angle " + r.man[0].angle + " -> "
+        if (this.shown == null || !s.rowKey().equals(this.shown.rowKey()) || !this.guess.equals(this.saidGuess)) {
+            this.saidGuess = this.guess;
+            l.log("cnav: turn " + r.man[0].type + (this.leftTraffic ? " (left traffic)" : "") + " angle " + r.man[0].angle + this.guess + " -> "
                     + s.rowKey() + "in " + s.dist + " m, turn-to road " + s.turnTo.length() + " chars");
         }
         this.out.show(s, this.shown);
@@ -144,11 +145,23 @@ final class ClusterNav {
         } else if (a.idx >= 0) {
             this.lastTurnAt = now;
             int[] first = ManeuverMap.map(a.type, this.leftTraffic, a.angle);
+            this.guess = "";
+            if (first[0] == ManeuverMap.NO_INFO) {   // the app does not name the kind of turn
+                int[] g = ManeuverGuess.of(a.junction, a.angle, a.desc, a.after, r.lanes, this.leftTraffic);
+                this.guess = " by " + ManeuverGuess.how + " (text " + a.desc.length() + " chars, junction " + a.junction + ")";
+                first = g != null ? g : first;
+            }
             boolean then = first[0] != ManeuverMap.NO_INFO && b.type > 0 && b.dist >= 0 && b.dist <= THEN_WITHIN_M;
             s.rows = then ? new int[][]{first, ManeuverMap.map(b.type, b.side >= 0 ? b.side == 1 : this.leftTraffic, b.angle)}
                     : new int[][]{first};
-            s.turnTo = a.type < 0 ? "" : a.after;
-            s.exit = a.type < 0 ? "" : a.exit;
+            s.turnTo = a.after;
+            s.exit = a.exit;
+        } else if (r.manDist >= 0) {                 // a distance, but the phone sent no turn for it
+            int[] g = ManeuverGuess.of(-1, ManeuverMap.NO_ANGLE, "", "", r.lanes, this.leftTraffic);
+            this.guess = " by " + ManeuverGuess.how + " (no turn sent, current " + r.cur + ")";
+            if (g != null) {
+                s.rows = new int[][]{g};
+            }
         }
         s.lanes = r.lanes;
         s.road = r.road;

@@ -225,7 +225,8 @@ int session_build_info(const sess_env *e, u8 *out, u32 cap)
         bpw_add(&w, xf, 0, bpw_str(&w, "vocoderInfo"));
         bpw_add(&w, xf, 0, bpw_str(&w, "enhancedRequestCarUI"));
     }
-    bpw_kbool(&w, root, "rightHandDrive", 1);               /* AU vehicle */
+    /* the driver's side: iOS puts a bar at the side there (was fixed to right, the author's car) */
+    bpw_kbool(&w, root, "rightHandDrive", c->bar == 2);
     if (lw && e->txt && e->txtlen) bpw_kdata(&w, root, "txtAirPlay", e->txt, e->txtlen);
     /* audio latencies: values from the unit's own dio_manager.json (FACT-VEHICLE config,
        default in 95 / out 80 ms, telephony and speech 85 / 80); mapping to these keys is INFERENCE.
@@ -308,6 +309,8 @@ int session_build_info(const sess_env *e, u8 *out, u32 cap)
         bpw_kint(&w, sa, "heightPixels", c->disp_h);
         bpw_kint(&w, sa, "originXPixels", 0);
         bpw_kint(&w, sa, "originYPixels", 0);
+        /* 0 automatic, 1 bottom, 2 at the driver's side (LIVI viewAreaStatusBarEdge) */
+        if (c->bar) bpw_kint(&w, va, "viewAreaStatusBarEdge", c->bar == 3 ? 1 : 2);
         bpw_kbool(&w, va, "viewAreaTransitionControl", 0);
         bpw_kbool(&w, va, "viewAreaSupportsFocusTransfer", 0);
         bpw_kint(&w, dd, "initialViewArea", 0);

@@ -198,7 +198,8 @@ typedef struct {
 /* D-079 route guidance (0x5201 RouteGuidanceUpdate + 0x5202 RouteGuidanceManeuverUpdate), merged across partial
  * updates (FACT-UPSTREAM LIVI iap2-csm route_guidance.rs / livi-core events.rs; mib2q-carplay-rgi rgd_tlv.h). Nothing
  * names Apple Maps: whichever CarPlay navigation app iOS forwards appears here, its SourceName in app. -1 = not sent. */
-#define IAP2_RG_MAN 8
+#define IAP2_RG_CAP 50            /* turns the car says it can store: 0 (until 26/12/2026) made Apple Maps send the distance but no turn */
+#define IAP2_RG_MAN 64            /* slots: the announced number and some already passed */
 #define IAP2_RG_NOANGLE (-32768)
 typedef struct {
     int      idx;                 /* maneuver index, -1 = free slot */

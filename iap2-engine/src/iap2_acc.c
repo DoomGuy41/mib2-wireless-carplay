@@ -148,7 +148,7 @@ int iap2_build_ident(const iap2_acc *a, uint8_t *out, size_t cap)
         csm_flag(&w, 18);                /* RecommendedMinimumSpecificGPSTransitData */
         csm_group_end(&w, g);
     }
-    if (rg) {   /* D-079 RouteGuidanceDisplayComponent, LIVI ident.rs values (2..5 max lengths 128, 6 storage 0) */
+    if (rg) {   /* D-079 RouteGuidanceDisplayComponent, LIVI ident.rs values (2..5 max lengths 128, 6 storage 50) */
         g = csm_group_begin(&w, 30);
         csm_u16(&w, 0, RG_COMP_ID);
         csm_str(&w, 1, c->name);
@@ -156,7 +156,7 @@ int iap2_build_ident(const iap2_acc *a, uint8_t *out, size_t cap)
         csm_u16(&w, 3, 128);             /* MaxDestinationNameLength */
         csm_u16(&w, 4, 128);             /* MaxAfterManeuverRoadNameLength */
         csm_u16(&w, 5, 128);             /* MaxManeuverDescriptionLength */
-        csm_u16(&w, 6, 0);               /* MaxGuidanceManeuverStorageCapacity */
+        csm_u16(&w, 6, IAP2_RG_CAP);     /* MaxGuidanceManeuverStorageCapacity (LIVI ident.rs: 50) */
         if (rgx) {
             csm_u16(&w, 7, 64);          /* MaxLaneGuidanceDescriptionLength */
             csm_u16(&w, 8, IAP2_LANE_SETS);   /* MaxLaneGuidanceStorageCapacity */

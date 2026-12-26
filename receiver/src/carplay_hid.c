@@ -63,6 +63,9 @@ static cphid_dev g_dev[CPDEV_N];
 static char g_uuid[CPDEV_N][37];
 static int g_dev_ready;
 static int g_disp_w = 1264, g_disp_h = 640;
+static int g_touch_w, g_touch_h;                /* the window the touches come from; 0 = the display size */
+
+void cphid_set_window(int win_w, int win_h) { g_touch_w = win_w > 0 ? win_w : 0; g_touch_h = win_h > 0 ? win_h : 0; }
 
 static void fmt_uuid(char out[37], const u8 seed[16]) {
     static const char hx[] = "0123456789abcdef";
@@ -181,6 +184,8 @@ static int cphid_forward(int kind, int a, int b, int c) {
     u8 rep[TOUCH_FINGERS * 6];
     if (kind == 'T') {
         /* phase 2 (up) = finger lifted; down/move = touching */
+        if (g_touch_w && g_touch_w != g_disp_w) a = (a * g_disp_w + g_touch_w / 2) / g_touch_w;
+        if (g_touch_h && g_touch_h != g_disp_h) b = (b * g_disp_h + g_touch_h / 2) / g_touch_h;
         int n = cphid_touch(rep, c == 2 ? 0 : 1, a, b);
         return forward_report(g_uuid[CPDEV_TOUCH], rep, (u32) n);
     }

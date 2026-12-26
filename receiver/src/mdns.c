@@ -383,10 +383,22 @@ void mdns_tick(long now_ms, int session_active)
 {
     g_now = now_ms;
     if (!f_register) return;
-    if (!r_reg && now_ms - g_last_reg_try > 5000) do_register();
-    if (g_o.ctrlint && f_browse && !r_browse && now_ms - g_last_browse_try > 5000) do_browse();
+    static long last_if;
+    if (now_ms - last_if > 3000 || now_ms < last_if) {      /* the unit rebuilds uap0 (Bluetooth reset, ignition): a new number */
+        last_if = now_ms;
+        u32 i = f_ifindex && g_o.cfg->ifname[0] && strcmp(g_o.cfg->ifname, "any") ? f_ifindex(g_o.cfg->ifname) : 0;
+        if (i && i != g_if) {
+            MLOG("mdns: %s has a new interface index (%u -> %u) - advertising again\n", g_o.cfg->ifname, g_if, i);
+            g_if = i; g_registered = 0;
+            dealloc(&r_resolve); dealloc(&r_addr); g_ph.present = 0; g_ph.resolving = 0;
+            do_register();
+            if (g_o.ctrlint && f_browse) do_browse();
+        }
+    }
+    if (!r_reg && now_ms - g_last_reg_try > 1500) do_register();
+    if (g_o.ctrlint && f_browse && !r_browse && now_ms - g_last_browse_try > 1500) do_browse();
     if (!g_o.ctrlint || !g_ph.present || session_active) return;
-    if (now_ms - g_ph.last_try < 10000 || g_ph.attempts >= 30) return;
+    if (now_ms - g_ph.last_try < 5000 || g_ph.attempts >= 60) return;
     if (g_ph.have_addr && (g_ph.attempts % 3) != 2) ctrlint_try();
     else { g_ph.last_try = now_ms; g_ph.attempts++; start_resolve(); }
 }

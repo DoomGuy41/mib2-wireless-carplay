@@ -872,10 +872,10 @@ int main(void)
         int n = fd >= 0 ? (int)read(fd, fb, sizeof fb - 1) : -1;
         if (n >= 0) fb[n] = 0;
         CHECK(n > 0 && strstr(fb, "proto=2\nsrc=bt\nrun=R9\n"));
-        CHECK(strstr(fb, "stage=1\nerr=\n"));
-        CHECK(fb[n - 1] == '\n' && strstr(fb, "version=iap2btd-1.4\n"));
+        CHECK(strstr(fb, "stage=1\nlink=0\nerr=\n"));
+        CHECK(fb[n - 1] == '\n' && strstr(fb, "version=iap2btd-1.5\n"));
         size_t fl = strlen(fb);
-        CHECK(fl > 20 && !strcmp(fb + fl - 20, "version=iap2btd-1.4\n"));   /* the file ends with the version line */
+        CHECK(fl > 20 && !strcmp(fb + fl - 20, "version=iap2btd-1.5\n"));   /* the file ends with the version line */
         if (fd >= 0) close(fd);
 
         btd_status_event(&sb, IAP2_EV_LINK_UP, 0);
@@ -886,6 +886,15 @@ int main(void)
         CHECK(sb.stage == 4 && sb.seq == 4);
         btd_status_event(&sb, IAP2_EV_LINK_DOWN, 0);        /* after stage 4: keep the stage */
         CHECK(sb.stage == 4 && !strcmp(sb.ev_name, "LINK_DOWN") && !sb.err[0]);
+        CHECK(!sb.link_up && sb.down_ms > 0);               /* ... but only for a while: then the car may call the phone again */
+        btd_status_tick(&sb, sb.down_ms + 24000);
+        CHECK(sb.stage == 4);
+        btd_status_tick(&sb, sb.down_ms + 25000);
+        CHECK(sb.stage == 1 && !sb.err[0]);
+        btd_status_event(&sb, IAP2_EV_LINK_UP, 0);
+        btd_status_event(&sb, IAP2_EV_WIFI_SENT, 0);
+        btd_status_tick(&sb, sb.down_ms + 90000);           /* link up: never */
+        CHECK(sb.stage == 4 && sb.link_up);
         btd_status_event(&sb, IAP2_EV_AUTH_FAIL, 0);
         CHECK(!strcmp(sb.err, "auth_failed"));
         fd = open(sp, O_RDONLY);

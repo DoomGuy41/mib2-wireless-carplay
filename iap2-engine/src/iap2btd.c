@@ -478,8 +478,8 @@ void btd_status_write(struct btd *b, int bump)
     if (bump) b->seq++;
     char out[320], tmp[130];
     int n = snprintf(out, sizeof out,
-        "proto=2\nsrc=%s\nrun=%s\nseq=%u\nhb=%u\nstage=%d\nerr=%s\nev=%s\nversion=iap2btd-1.4\n",
-        b->tunnel ? "tun" : "bt", b->run_id, b->seq, b->hb, b->stage, b->err, b->ev_name);
+        "proto=2\nsrc=%s\nrun=%s\nseq=%u\nhb=%u\nstage=%d\nlink=%d\nerr=%s\nev=%s\nversion=iap2btd-1.5\n",
+        b->tunnel ? "tun" : "bt", b->run_id, b->seq, b->hb, b->stage, b->link_up, b->err, b->ev_name);
     snprintf(tmp, sizeof tmp, "%s.tmp", b->status_path);
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
@@ -492,13 +492,25 @@ void btd_status_write(struct btd *b, int bump)
     if (fd >= 0) { write(fd, out, (size_t)n); close(fd); }
 }
 
+/* The stage stays at 4 when the link drops, because the phone is then moving to Wi-Fi. It must not stay there for the rest
+ * of the run: the car saw "already linked" after its first session and never called the phone again (ignition off and on,
+ * 26/12/2026). LINK_GONE_MS after the drop with no new link the stage is 1 again. */
+#define LINK_GONE_MS 25000
+void btd_status_tick(struct btd *b, long now)
+{
+    if (b->link_up || b->stage < 2 || !b->down_ms || (now - b->down_ms < LINK_GONE_MS && now >= b->down_ms)) return;
+    b->stage = 1;
+    BLOG("status: no iAP2 link for %d s - stage 1 again\n", LINK_GONE_MS / 1000);
+    btd_status_write(b, 1);
+}
+
 void btd_status_event(struct btd *b, int ev, const char *text)
 {
     int old_stage = b->stage;
     const char *err = 0;
     switch (ev) {
     case IAP2_EV_LINK_UP: case IAP2_EV_IDENT_SENT: case IAP2_EV_IDENT_ACCEPTED:
-        b->stage = 2;
+        b->stage = 2; b->link_up = 1;
         b->err[0] = 0;   /* a fresh link is a new attempt: clears a stale error */
         break;
     case IAP2_EV_AUTH_OK: case IAP2_EV_WIFI_REQUESTED:
@@ -514,6 +526,7 @@ void btd_status_event(struct btd *b, int ev, const char *text)
             err = "ap_not_ready";
         break;
     case IAP2_EV_LINK_DOWN:
+        b->link_up = 0; b->down_ms = now_ms();
         if (b->stage < 4) { b->stage = 1; err = b->tunnel ? "tun_link_lost" : "bt_link_lost"; }
         break;
     default: break;
@@ -1030,6 +1043,7 @@ int iap2btd_run(struct btd *b, const char *bridge_path, int run_ms)
                     iap2_link_reset(&b->acc.link, (u32)now_ms());
                 } else if (n <= 0) {
                     lg(b, "bridge: lost connection (retrying)");
+                    if (b->link_up) op_event(b, IAP2_EV_LINK_DOWN, "link down: the phone's Bluetooth channel closed");
                     close(b->bridge_fd); b->bridge_fd = -1;
                     iap2_link_reset(&b->acc.link, (u32)now_ms());
                 } else {
@@ -1042,6 +1056,7 @@ int iap2btd_run(struct btd *b, const char *bridge_path, int run_ms)
             usleep(dl * 1000);
         }
         if (!b->tunnel || b->bridge_fd >= 0) iap2_acc_tick(&b->acc, (u32)now_ms());
+        btd_status_tick(b, now_ms());
         if (b->status_path[0] && now_ms() - b->last_hb_ms >= 5000) {
             b->last_hb_ms = now_ms();
             b->hb++;

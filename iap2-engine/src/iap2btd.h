@@ -33,6 +33,8 @@ struct btd {
     char status_path[96];
     char run_id[24];
     int  stage;           /* 1 ARMED .. 4 WIFI_SENT; 0 while not linked */
+    int  link_up;         /* the iAP2 link is up now (stage may stay at 4 a while after it dropped) */
+    long down_ms;         /* when it dropped (0 = never) */
     char err[24];         /* last error code ("" = none) */
     char ev_name[24];     /* last raw event (diagnostics only) */
     unsigned seq, hb;
@@ -81,5 +83,6 @@ void btd_status_write(struct btd *b, int bump_seq);
 
 /* map one engine event to the stage/err codes (design 3.3); exposed for the host test */
 void btd_status_event(struct btd *b, int ev, const char *text);
+void btd_status_tick(struct btd *b, long now);
 
 #endif

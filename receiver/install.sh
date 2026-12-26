@@ -154,6 +154,9 @@ OD="${W2_OD:-od}"                                # override only for the host dr
 RUNCFG="$W2/iap2_run.cfg"                       # what the overlay serves: iap2.cfg + actual channel (+ [bluetooth])
 HS="$W2/hotspot.state"                          # what uninstall.sh must revert (written before each change)
 log() { echo "$*"; echo "$*" >> "$LOG"; }
+# K4525: rename() over an existing file in /dev/shmem fails ("Function not implemented"), so a plain mv only ever wrote the
+# first status.  The readers accept a snapshot only when its last line is there, so copying over it is safe.
+shmv() { mv "$1" "$2" 2>/dev/null || { cat "$1" > "$2" && rm -f "$1"; } 2>/dev/null; }
 
 log "== wcard v2.6 install $(date 2>/dev/null)"
 [ -f "$W2/trial.env" ] && log "trial.env loaded"
@@ -176,7 +179,7 @@ else "$W2/wcar_selftest" > "$W2/selftest.out" 2>&1 & fi
 SP=$!
 t=0
 while kill -0 "$SP" 2>/dev/null; do
-  [ "${W2_PERM:-0}" = 1 ] && { sleep 1; continue; }
+  [ "${W2_PERM:-0}" = 1 ] && { sleep 0.1; continue; }
   sleep 5; t=$((t+5))
   if [ "$t" -ge "$SELFTEST_MAX" ]; then
     slay -f "$SP" 2>/dev/null; kill -9 "$SP" 2>/dev/null
@@ -188,7 +191,8 @@ if ! grep -q 'ARM_SELFTEST ALL PASS' "$W2/selftest.out"; then
 fi
 log "on-unit self-test: ALL PASS in ~${t}s"
 grep '^TIMING' "$W2/selftest.out" >> "$LOG" 2>/dev/null
-"$W2/wcard_v2" -t -l "$W2/kat.log" || { log "ABORT: known-answer check failed (nothing changed)"; exit 1; }
+[ "${W2_PERM:-0}" = 1 ] || "$W2/wcard_v2" -t -l "$W2/kat.log" || {   # permanent: the daemon runs the same check itself and refuses to start
+  log "ABORT: known-answer check failed (nothing changed)"; exit 1; }
 log "known-answer check: pass"
 
 # gate 2: stock config must exist so the overlay replaces something real
@@ -269,6 +273,7 @@ uap_rates() {   # current operational rates -> RATES (basic ones carry 0x80, as 
   [ -n "$RATES" ]
 }
 bss_started() { uap sys_cfg_bss_status 2>/dev/null | grep -q 'started'; }
+bss_wait() { bw=0; while [ "$bw" -lt 8 ]; do bss_started && return 0; sleep 0.3; bw=$((bw+1)); done; return 1; }   # after bss_start, 2.5 s at most
 hs_note() { echo "$*" >> "$HS"; }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -332,7 +337,7 @@ arm_write() {   # $1 stage, $2 err (optional)
   if [ -n "$IPOD" ]; then wr=1; else wr=0; fi
   { echo "proto=2"; echo "src=arm"; echo "run=$RUN"; echo "seq=$ASEQ"; echo "hb=$AHB"; echo "stage=$1"; echo "err=${2:-}";
     echo "wired=$wr"; echo "ap=${APUP:-0}"; echo "ch=${CH:-0}"; echo "band=${BAND:-0}"; echo "sta=${STA_N:-0}";
-    echo "bt=${BTSTATE:-off}"; echo "version=install-2.7"; } > "$ARMF.tmp" 2>/dev/null && mv "$ARMF.tmp" "$ARMF" 2>/dev/null
+    echo "bt=${BTSTATE:-off}"; echo "version=install-2.7"; } > "$ARMF.tmp" 2>/dev/null && shmv "$ARMF.tmp" "$ARMF" 2>/dev/null
 }
 ESOBIN="${W2_ESOBIN:-/eso/bin}"                # override only for the host dry run
 BTIAP_DIR_LINK="$ESOBIN/PhoneCustomer"         # the directory the launcher's customer.exec points into
@@ -342,14 +347,14 @@ BTIAP_WRAP="$BTIAP_DIR_LINK/btstack"
 BTIAP_ARMED=0
 BTIAP_OVERLAY=""
 
-btiap_wait_uap0() {   # wait for reset_bt.sh to finish rebuilding the driver + uap0 (O1/O2)
-  w="${W2_BTRESET_WAIT:-75}"; t=0
-  while [ "$t" -lt "$w" ]; do
-    if uap_chan "wait$t" 2>/dev/null; then
-      [ "$t" -gt 0 ] && log "btiap: uap0 back after ~${t}s (channel=${CH:-?} band=${BAND:-?})"
+btiap_wait_uap0() {   # (own counter: t is the session's clock) wait for reset_bt.sh to finish rebuilding the driver + uap0 (O1/O2)
+  w="${W2_BTRESET_WAIT:-75}"; wt=0
+  while [ "$wt" -lt "$w" ]; do
+    if uap_chan "wait$wt" 2>/dev/null; then
+      [ "$wt" -gt 0 ] && log "btiap: uap0 back after ~${wt}s (channel=${CH:-?} band=${BAND:-?})"
       return 0
     fi
-    sleep 5; t=$((t+5))
+    sleep 1; wt=$((wt+1))
   done
   return 1
 }
@@ -373,7 +378,7 @@ bt_from_btstack() {
       return 0
     fi
     grep -qE 'local BD_ADDR unavailable|never became ready' "$BTIAP_LOG" 2>/dev/null && break
-    sleep 2; t=$((t+2))
+    sleep 1; t=$((t+1))
   done
   log "bt: btstack did not report its address (waited ~${t}s) - car BT address undetermined"
   return 1
@@ -389,9 +394,28 @@ bt_crosscheck() {   # an explicit W2_BTMAC wins, but say so when the controller 
 
 if [ "${W2_BTIAP:-0}" = 1 ]; then
   if [ -f "$BTIAP_SD_DIR/btstack" ] && [ -f "$BTIAP_SD_DIR/libbtiap.so" ]; then
+    # the starter put the overlay and the markers in place before the car started its Bluetooth (W2_BTEARLY=1): the module
+    # is in the running btstack already, nothing has to be restarted and uap0 is not rebuilt
+    BTEARLY=0
+    if [ "${W2_BTEARLY:-0}" = 1 ] && head -1 "$BTIAP_WRAP" 2>/dev/null | grep -q '^#!'; then
+      w=0
+      while [ "$w" -lt "${W2_BTEARLY_WAIT:-20}" ]; do
+        grep -q 'hash gate passed' "$BTIAP_LOG" 2>/dev/null && grep -q 'threads started' "$BTIAP_LOG" 2>/dev/null \
+          && ! grep -q 'DRY-RUN' "$BTIAP_LOG" 2>/dev/null && pidin arg 2>/dev/null | grep -q '[b]tstack' && { BTEARLY=1; break; }
+        sleep 1; w=$((w+1))
+      done
+    fi
+    if [ "$BTEARLY" = 1 ]; then
+      BTIAP_OVERLAY=dir; BTIAP_ARMED=1
+      log "btiap: preload ACTIVE since the car's Bluetooth started (no restart needed)"
+      if [ -z "$BTMAC" ] && [ "${W2_BT:-1}" = 1 ]; then bt_from_btstack
+      elif [ -n "$BTMAC" ]; then bt_crosscheck; fi
+    else
     ls -l "$ESOBIN/apps/btstack" > "$W2/btstack_size.txt" 2>&1   # for the record (no cksum on the unit; the module SHA-gates itself)
     : > "$BTIAP_LOG" 2>/dev/null
-    if [ -d "$BTIAP_DIR_LINK" ]; then
+    if [ "$(cat "$BTIAP_WRAP" 2>/dev/null)" = "$(cat "$BTIAP_SD_DIR/btstack")" ]; then
+      BTIAP_OVERLAY=dir                        # ours, from the starter
+    elif [ -d "$BTIAP_DIR_LINK" ]; then
       log "btiap: WARNING $BTIAP_DIR_LINK already exists on the unit - NOT overlaying (unexpected); using it as-is"
       BTIAP_OVERLAY=stockdir
     elif "$W2/pmlink" add "$BTIAP_SD_DIR" "$BTIAP_DIR_LINK" >> "$LOG" 2>&1; then
@@ -450,6 +474,7 @@ if [ "${W2_BTIAP:-0}" = 1 ]; then
     else
       log "btiap: ABORT overlay not visible at $BTIAP_WRAP (path manager refused it?) - not restarting btstack"
     fi
+    fi
   else
     log "btiap: W2_BTIAP=1 but PhoneCustomer/btstack or PhoneCustomer/libbtiap.so not staged - skipped (nothing changed)"
   fi
@@ -479,7 +504,7 @@ if uap_chan t0 2>/dev/null; then :; else
   }
 fi
 echo "# written by install.sh $(date 2>/dev/null); read by uninstall.sh" > "$HS"
-{ echo "== before (t=0)"; uap sys_cfg_bss_status; uap sys_cfg_channel_ext; uap sys_cfg_rates; uap sys_cfg_custom_ie; } > "$W2/hotspot_before.txt" 2>&1
+[ "${W2_PERM:-0}" = 1 ] || { echo "== before (t=0)"; uap sys_cfg_bss_status; uap sys_cfg_channel_ext; uap sys_cfg_rates; uap sys_cfg_custom_ie; } > "$W2/hotspot_before.txt" 2>&1
 uap_chan before || log "hotspot: WARNING channel readback failed (see uap_chan_before.txt)"
 CH0="$CH"; BAND0="$BAND"; APCH="$CH"
 log "hotspot: uap0 now channel=${CH0:-?} band=${BAND0:-?} mode=${CMODE:-?}"
@@ -494,7 +519,7 @@ tune24() {   # $1 = the 2.4 GHz channel; leaves the BSS started
   uap sys_cfg_channel_ext "$1" 0 0 >> "$LOG" 2>&1 || uap sys_cfg_channel_ext "$1" >> "$LOG" 2>&1
   uap sys_cfg_tx_power "${W2_24TXP:-15}" >> "$LOG" 2>&1
   uap bss_start >> "$LOG" 2>&1
-  sleep 2; uap_chan tune24
+  bss_wait; uap_chan tune24
   if [ "$CH" != "$1" ] || ! bss_started; then
     log "hotspot: 2.4 GHz tuning did not hold (channel=${CH:-?}) - stock channel form back"
     uap bss_stop >> "$LOG" 2>&1; uap sys_cfg_channel_ext "$1" >> "$LOG" 2>&1; uap bss_start >> "$LOG" 2>&1
@@ -694,7 +719,7 @@ else
   elif bss_started; then hs_note "HS_BSS0=started"
   else
     hs_note "HS_BSS0=stopped"; hs_note "HS_BSSUP=1"
-    uap bss_start >> "$LOG" 2>&1; sleep 2; uap_chan started24
+    uap bss_start >> "$LOG" 2>&1; bss_wait; uap_chan started24
     log "hotspot: BSS was stopped - started it on the stock config: channel=${CH:-?} band=${BAND:-?} bss $(bss_started && echo started || echo NOT started)"
     [ -n "$CH" ] && APCH="$CH"
   fi
@@ -715,13 +740,13 @@ if [ "${W2_APPLEIE:-1}" = 1 ]; then
 else log "hotspot: Apple IE disabled (W2_APPLEIE=0)"; fi
 if [ "${W2_IE107:-1}" = 1 ]; then ie_add i107 "0x6b03000a01"   # ANO 0x00, venue group 0x0A (vehicular), type 0x01 (automobile)
 else log "hotspot: IE 107 disabled (W2_IE107=0)"; fi
-{ echo "== after apply"; uap sys_cfg_bss_status; uap sys_cfg_channel_ext; uap sys_cfg_rates; uap sys_cfg_custom_ie; } > "$W2/hotspot_after.txt" 2>&1
+[ "${W2_PERM:-0}" = 1 ] || { echo "== after apply"; uap sys_cfg_bss_status; uap sys_cfg_channel_ext; uap sys_cfg_rates; uap sys_cfg_custom_ie; } > "$W2/hotspot_after.txt" 2>&1
 log "hotspot: readback in hotspot_after.txt (before: hotspot_before.txt); AP channel for 0x5703 = ${APCH:-?}"
 sync
 
 # D-092: the channel 0x5703 announces follows the AP (iap2btd --apch re-reads this file at every 5702; the lab moves
 # the AP after iap2btd has loaded the run config, whose Channel= is only the start value)
-apch_note() { [ -n "$1" ] && { echo "$1" > "$SHMEM/wcar_apch.txt.tmp" && mv -f "$SHMEM/wcar_apch.txt.tmp" "$SHMEM/wcar_apch.txt"; } 2>/dev/null; }
+apch_note() { [ -n "$1" ] && { echo "$1" > "$SHMEM/wcar_apch.txt.tmp" && shmv "$SHMEM/wcar_apch.txt.tmp" "$SHMEM/wcar_apch.txt"; } 2>/dev/null; }
 apch_note "$APCH"
 
 # D-092 the rest of the 5 GHz lab, in the background: each step holds W2_5GLAB_STEP s while sta_list is polled every
@@ -825,7 +850,7 @@ case "$LIVEPASS" in *\\*) LIVEPASS=""; log "ap: live passphrase contains a backs
 LIVEPROTO=$(uap sys_cfg_protocol 2>/dev/null | sed -n 's/^[Pp][Rr][Oo][Tt][Oo][Cc][Oo][Ll] = *//p' | sed 's/ *$//' | head -1)   # prints "PROTOCOL = WPA2 " (trial 18)
 # raw readouts for the next ingest (trial 17 printed protocol '?'): no secrets in either command
 # (trial 18: the owner never saw the network in the phone's Wi-Fi list -> visibility settings too)
-{ echo "== sys_cfg_protocol"; uap sys_cfg_protocol; echo "== sys_cfg_pwk_cipher"; uap sys_cfg_pwk_cipher
+[ "${W2_PERM:-0}" = 1 ] || { echo "== sys_cfg_protocol"; uap sys_cfg_protocol; echo "== sys_cfg_pwk_cipher"; uap sys_cfg_pwk_cipher
   echo "== sys_cfg_gwk_cipher"; uap sys_cfg_gwk_cipher; echo "== sys_cfg_auth"; uap sys_cfg_auth
   echo "== sys_cfg_80211d"; uap sys_cfg_80211d; echo "== sys_cfg_bcast_ssid_ctl"; uap sys_cfg_bcast_ssid_ctl
   echo "== sys_cfg_max_sta_num"; uap sys_cfg_max_sta_num; echo "== sys_cfg_tx_power"; uap sys_cfg_tx_power
@@ -927,7 +952,7 @@ pf_open() {
   [ "$n" = 1 ] || { log "pf: anchor line found $n times in $PFCONF (expected 1) - pf left alone"; return 1; }
   N=$(grep -n "$PFLINE" "$PFCONF" | head -1); N="${N%%:*}"
   case "$N" in ''|*[!0-9]*) log "pf: could not number the anchor line - pf left alone"; return 1;; esac
-  "$PFCTL" -sr > "$W2/pf_rules_before.txt" 2>&1
+  [ "${W2_PERM:-0}" = 1 ] || "$PFCTL" -sr > "$W2/pf_rules_before.txt" 2>&1
   {
     sed -n "1,$((N-1))p" "$PFCONF"
     echo "# wcard_v2 wireless CarPlay session (RAM-only trial overlay; uninstall.sh reloads $PFCONF)"
@@ -955,7 +980,14 @@ start_mdnsd() {   # factory recipe (FACT-VEHICLE, v1.0 drive)
   rm -rf "$MDNSD_RUN"; mkdir -p "$MDNSD_RUN"; chmod a+w "$MDNSD_RUN"
   MDNS_DIRECTLINK_IFACE=uap0 mDNSPlatformDefaultProbeCountForTypeUnique=0 \
     "$MDNSD_BIN" >> "$W2/mdnsd.out" 2>&1 &
-  sleep 2
+  : > "$W2/mdnsd.ours"                     # uninstall.sh ends it: a fresh one is needed after uap0 was rebuilt
+  sleep 0.5
+}
+mdnsd_fresh() {   # uap0 was destroyed and rebuilt: an mdnsd from before may still hold the old interface (never while the cable uses it)
+  pidin arg 2>/dev/null | grep -q '[d]io_manager' && return 0
+  [ -f "$W2/mdnsd.ours" ] || return 0
+  slay -f mdnsd 2>/dev/null; sleep 0.5; start_mdnsd
+  ev "mdnsd: started afresh after the Wi-Fi interface was rebuilt"
 }
 pidin arg 2>/dev/null | grep -q '[m]dnsd' || start_mdnsd
 pidin arg 2>/dev/null | grep '[m]dnsd' > "$W2/mdnsd.pidin" 2>&1
@@ -993,7 +1025,7 @@ bt_name_from_btstack() {   # the car's BT name exactly as btstack holds it (libb
       return 0
     fi
     grep -qE 'local name not set|RF_RegisterServerChannel failed|SDP_AddRecord failed|never became ready' "$BTIAP_LOG" 2>/dev/null && break
-    sleep 2; t=$((t+2))
+    sleep 1; t=$((t+1))
   done
   log "bt: car Bluetooth name not reported by btstack (waited ~${t}s) - iap2btd uses its default Name"
   return 1
@@ -1103,7 +1135,8 @@ for f in "$W2/iap2btd.pid" "$W2/iap2btd_tun.pid"; do
 done
 guard_takeover() {   # poll_tick does the check from here on
   [ -n "$GWPID" ] || return 0
-  kill "$GWPID" 2>/dev/null; wait "$GWPID" 2>/dev/null; GWPID=""; rm -f "$GWTMP"
+  # K4525: a shell that gets SIGTERM sends it on to its whole process group; started next to the HMI that is the whole unit
+  kill -9 "$GWPID" 2>/dev/null; wait "$GWPID" 2>/dev/null; GWPID=""; rm -f "$GWTMP"
 }
 PTMP="${W2_PTMP:-/dev/shmem/wcar_pidin.txt}"
 pids_of() {   # space-separated pids of processes matching $1 (no subshell pipeline, no printf)
@@ -1157,7 +1190,7 @@ iap2_scan() {   # $1 = instance log copy
   esac
 }
 
-HSCHK=0
+HSCHK=0; REASSERT=0; ENG_LAST=-1000
 BTSTAGE=""; BTSTAGE_FILE="$SHMEM/wcar_bt_stage.txt"
 bt_stage() {   # early chain stages for the HMI popup: wcard_v2 (-B) maps them to hmi=CONNECTING
   [ "$BTIAP_ARMED" = 1 ] || return 0
@@ -1170,7 +1203,7 @@ bt_stage() {   # early chain stages for the HMI popup: wcard_v2 (-B) maps them t
   fi
   [ -n "$st" ] && [ "$st" != "$BTSTAGE" ] || return 0
   BTSTAGE="$st"
-  echo "$st" > "$BTSTAGE_FILE.tmp" 2>/dev/null && mv "$BTSTAGE_FILE.tmp" "$BTSTAGE_FILE" 2>/dev/null
+  echo "$st" > "$BTSTAGE_FILE.tmp" 2>/dev/null && shmv "$BTSTAGE_FILE.tmp" "$BTSTAGE_FILE" 2>/dev/null
   ev "HMI stage: $st"
 }
 # CarPlayStartSession data (D-058, simplified flow): iap2btd answers the phone's 0x4300 with 0x4301 =
@@ -1179,11 +1212,11 @@ bt_stage() {   # early chain stages for the HMI popup: wcard_v2 (-B) maps them t
 # file on every 4301 attempt (500 ms retries for 30 s), so a late file only delays the answer.
 start_publish() {
   [ "${W2_START:-1}" = 1 ] || return 0
-  sf="$SHMEM/wcar_start.txt"; i=0; idl=""
+  sf="$SHMEM/wcar_start.txt"; i=0; i4=0; idl=""
   while [ $i -lt "${W2_START_WAIT:-10}" ]; do
     idl=$(grep 'receiver identity:' "$W2/wcard_v2.log" 2>/dev/null | tail -1)
     [ -n "$idl" ] && break
-    sleep 1; i=$((i+1))
+    sleep 0.3; i4=$((i4+1)); [ "$i4" -ge 3 ] && { i4=0; i=$((i+1)); }
   done
   sdev=$(echo "$idl" | sed -n 's/.* deviceid=\([0-9A-Fa-f:]*\) .*/\1/p')
   spk=$(echo "$idl" | sed -n 's/.* pk=\([0-9a-f]*\)$/\1/p')
@@ -1191,7 +1224,7 @@ start_publish() {
   sip=$("$IFCONFIG" uap0 2>/dev/null | awk '$1=="inet6" && $2 ~ /^fe80:/ {print $2; exit}' | sed 's/%.*//')
   if [ -n "$sdev" ] && [ "${#spk}" = 64 ] && [ -n "$sip" ]; then
     { echo "ip=$sip"; echo "port=${W2_PORT:-5100}"; echo "deviceid=$sdev"; echo "publickey=$spk"
-      echo "srcvers=${ssv:-320.17.3}"; } > "$sf.tmp" 2>/dev/null && mv "$sf.tmp" "$sf" 2>/dev/null
+      echo "srcvers=${ssv:-320.17.3}"; } > "$sf.tmp" 2>/dev/null && shmv "$sf.tmp" "$sf" 2>/dev/null
     log "start: CarPlayStartSession data ready (ip=$sip port=${W2_PORT:-5100} deviceid=$sdev pk ${#spk} hex srcvers=${ssv:-320.17.3})"
   else
     log "WARNING: CarPlayStartSession data incomplete (deviceid='$sdev' pk=${#spk} hex ip6='$sip') - iap2btd cannot answer 0x4300"
@@ -1242,7 +1275,14 @@ poll_tick() {
   if [ "$BTIAP_ARMED" = 1 ]; then BTSTATE=active; else BTSTATE=notarmed; fi
   if [ "$STA_N" -gt "${STA0:-0}" ]; then arm_stage=5; else arm_stage=1; fi
   arm_write "$arm_stage" "$ARM_ERR"
+  # the unit sets its own hotspot up while it starts and may stop ours again (ignition, its settings page): look every poll in the
+  # first three minutes, then every 30 s
   HSCHK=$((HSCHK+POLL))
+  if [ "$t" -lt 180 ] || [ "$HSCHK" -ge 30 ]; then
+    if [ "${W2_PERM:-0}" = 1 ] && uap sys_cfg_bss_status 2>/dev/null | grep -q 'stopped'; then
+      ev "hotspot: the network was switched off - on again"; uap bss_start >> "$LOG" 2>&1; bss_wait
+    fi
+  fi
   if [ "$HSCHK" -ge 30 ]; then   # O2: a mid-session BT CHIP ERROR reset re-runs reset_bt.sh and rebuilds uap0
     HSCHK=0                      # stock; the stock Wi-Fi manager can also re-create the AP. Log drift, and
     if uap_chan poll; then       # RE-ASSERT the armed hotspot config (W2_HSASSERT=1) rather than watch it die.
@@ -1269,16 +1309,19 @@ poll_tick() {
   # a btstack restart (CHIP ERROR recovery) certainly re-ran reset_bt.sh: re-assert after uap0 returns
   if [ "$BTIAP_ARMED" = 1 ] && [ "${W2_HSASSERT:-1}" = 1 ]; then
     new=$(pids_of '[b]tstack')
-    if [ -n "$BTPID" ] && [ "$new" != "$BTPID" ]; then
+    if { [ -n "$BTPID" ] && [ "$new" != "$BTPID" ]; } || { [ "$REASSERT" = 1 ] && [ -n "$new" ]; }; then
       ev "btstack restarted mid-session ('$BTPID' -> '$new') - its reset_bt.sh wipes the hotspot; re-assert armed"
       diag_restart
-      engine_breaker
+      [ "$REASSERT" = 1 ] || engine_breaker
       if [ -z "$new" ]; then
         :   # btstack down: the launcher is restarting it; the next poll retries
-      elif [ $((t - LASTASSERT)) -ge "${W2_HSASSERT_MIN:-90}" ]; then
-        LASTASSERT_N=$((LASTASSERT_N+1)); LASTASSERT="$t"
+        REASSERT=1
+      else
+        REASSERT=0; LASTASSERT_N=$((LASTASSERT_N+1)); LASTASSERT="$t"
         if btiap_wait_uap0; then
           hs_apply >> "$LOG" 2>&1
+          bss_started || { uap bss_start >> "$LOG" 2>&1; bss_wait; }
+          mdnsd_fresh
           uap_chan rbt$LASTASSERT_N
           ev "hotspot: re-asserted after BT reset (channel=${CH:-?}, target $APCH)"
         else
@@ -1371,6 +1414,9 @@ engine_breaker() {   # a btstack crash loop while the engine runs stops the engi
   [ "${W2_IAP2BTD:-0}" = 1 ] && [ "${W2_BREAKER:-2}" -gt 0 ] && [ -f "$W2/iap2btd.pid" ] || return 0
   ep=$(cat "$W2/iap2btd.pid" 2>/dev/null)
   [ -n "$ep" ] && kill -0 "$ep" 2>/dev/null || return 0
+  # one restart per ignition cycle is normal; only a series within two minutes is a crash loop
+  [ $((t - ${ENG_LAST:--1000})) -gt 120 ] && ENG_RESTARTS=0
+  ENG_LAST="$t"
   ENG_RESTARTS=$((ENG_RESTARTS+1))
   if [ "$ENG_RESTARTS" -ge "${W2_BREAKER:-2}" ]; then
     kill "$ep" 2>/dev/null; sleep 1; kill -9 "$ep" 2>/dev/null
@@ -1396,6 +1442,7 @@ session() {
   [ "${W2_OPUS:-1}" = 0 ] && FLAGS="$FLAGS -o off"               # D-082: no Opus outputs (2.22 /info)
   [ "${W2_OPUSIN:-1}" = 0 ] && FLAGS="$FLAGS -q off"             # D-084: PCM-only microphone inputs (2.24 /info)
   [ "${W2_WIRE:-parity}" = legacy ] && FLAGS="$FLAGS -u legacy"   # D-083: the 2.23 wire details (Server, Audio-Latency, /info keys)
+  [ -n "$W2_DISPFILE" ] && FLAGS="$FLAGS -z $W2_DISPFILE"           # the owner's choices from the settings page: bar, size, fps, look
   [ "${W2_FPS:-30}" = 60 ] && FLAGS="$FLAGS -V 60"  # D-075: /info maxFPS 60 (default 30 = stock dio_manager.json)
   rm -f "$SHMEM/wcar_btclose.req"                  # D-078: never start with a stale close request
   [ "${W2_NIGHT:-1}" = 1 ] && FLAGS="$FLAGS -g $SHMEM/wcar_night.txt"   # D-079: the car's day/night (stage H writes it)
@@ -1434,9 +1481,9 @@ session() {
   log "daemon started (pid $DPID, flags:$FLAGS, display $1x$2); staying up ${WINDOW}s"
   start_publish
   t=0; CURINST=""; INSTTAG=""; SAW5702=""; DDEAD=0; LASTCH="$APCH"
-  DRIFTN=0; LASTASSERT=0; LASTASSERT_N=0; BTPID=$(pids_of '[b]tstack')
+  DRIFTN=0; LASTASSERT=-1000; REASSERT=0; LASTASSERT_N=0; BTPID=$(pids_of '[b]tstack')
   ev "session start, daemon pid $DPID, AP channel ${APCH:-?}, BT ${BTMAC:-unknown}, hotspot re-assert $( [ "${W2_HSASSERT:-1}" = 1 ] && echo on || echo off )"
-  bt_recon
+  [ "${W2_PERM:-0}" = 1 ] || bt_recon
   diag_start
   while [ "$t" -lt "$WINDOW" ]; do
     sleep "$POLL"; t=$((t+POLL))

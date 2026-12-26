@@ -601,6 +601,7 @@ static void run_nav(const char *name, int reject_lists)
         CHECK(has_id(l6.val, l6.len, 0x5200) && has_id(l6.val, l6.len, 0x5203) && has_id(l7.val, l7.len, 0x5201) &&
               has_id(l7.val, l7.len, 0x5202) && has_id(l7.val, l7.len, 0xFFFA) && has_id(l6.val, l6.len, 0xFFFB));
         CHECK(csm_find(im.params, im.plen, 30, &g) == 0 && csm_find(g.val, g.len, 0, &c) == 0 && c.len == 2 && c.val[1] == 3);
+        CHECK(csm_find(g.val, g.len, 6, &c) == 0 && c.len == 2 && c.val[0] == 0 && c.val[1] == 50);   /* room for turns: with 0 Apple Maps sends none */
         CHECK(csm_find(g.val, g.len, 2, &c) == 0 && csm_find(g.val, g.len, 6, &c) == 0);
         CHECK(csm_find(im.params, im.plen, 22, &g) == 0);
         CHECK(P->got_5200 && P->rg_req_n == sizeof(want5200) && memcmp(P->rg_req, want5200, sizeof(want5200)) == 0);
@@ -885,6 +886,17 @@ static void run_extra(const char *name, int reject)
     CHECK(C->rg_calls == k && C->rg.state == 1 && C->rg.man[0].idx == 5 && strcmp(C->rg.app, "Waze") == 0);
     csm_begin(&w, b, sizeof b, 0x5201); csm_u8(&w, 1, 1); csm_str(&w, 19, "Waze"); SEND(0x5201);
     CHECK(C->rg_calls == k + 1);
+    {   /* a whole route of 50 turns at once: the first one is still there, and later ones push out only what is past */
+        uint8_t cur[2] = {0, 0};
+        int have0 = 0, have49 = 0, have69 = 0, have20 = 0;
+        for (k = 0; k < 50; k++) { csm_begin(&w, b, sizeof b, 0x5202); csm_u16(&w, 1, (uint16_t)k); csm_u8(&w, 3, (uint8_t)(k ? 1 : 2)); SEND(0x5202); }
+        csm_begin(&w, b, sizeof b, 0x5201); csm_bytes(&w, 13, cur, 2); SEND(0x5201);
+        for (i = 0; i < IAP2_RG_MAN; i++) { have0 |= C->rg.man[i].idx == 0 && C->rg.man[i].type == 2; have49 |= C->rg.man[i].idx == 49; }
+        CHECK(have0 && have49 && C->rg.cur == 0);
+        for (k = 50; k < 70; k++) { csm_begin(&w, b, sizeof b, 0x5202); csm_u16(&w, 1, (uint16_t)k); csm_u8(&w, 3, 1); SEND(0x5202); }
+        for (i = 0; i < IAP2_RG_MAN; i++) { have69 |= C->rg.man[i].idx == 69; have20 |= C->rg.man[i].idx == 20; }
+        CHECK(have69 && have20);
+    }
     csm_begin(&w, b, sizeof b, 0x5201); csm_u8(&w, 1, 2); csm_str(&w, 19, "Waze"); SEND(0x5201);
     CHECK(C->rg.state == 2 && C->rg.man[0].idx == -1 && C->rg.lanes[0].idx == -1 && C->rg.lane_show == -1 && C->rg.cur == -1);
     /* battery: kept back until the phone's first list, then every change */

@@ -62,5 +62,5 @@ grep -E "^(ARM_SELFTEST|TIMING|Ed25519|ChaCha|AAC|Opus|AudioStream)" "$out/selft
 grep -q "^ARM_SELFTEST ALL PASS" "$out/selftest_host.out" || { echo "wcar_selftest (host) did not pass"; exit 1; }
 # the real daemon, host build, plus the known-answer check and a live loopback run
 echo "--- wcard_v2 -t (known-answer self-check, host)"; "$out/wcard_v2_host" -t -l /dev/stdout
-echo "--- live loopback: python controller <-> wcard_v2 over TCP"; sh test/run_loopback.sh
+echo "--- live loopback: python controller <-> wcard_v2 over TCP"; sh test/run_loopback.sh; sh test/run_display.sh
 echo "ALL HOST TESTS PASSED"

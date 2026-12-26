@@ -209,14 +209,18 @@ final class BtDsi {
      * never written.
      */
     static String CONNECT_REQ = "/dev/shmem/wcar_btconnect.req";
-    static final long AUTO_POLL_MS = 2000L;
-    static final long AUTO_SETTLE_MS = 4000L;   // a phone that opens iAP2 itself does so within this
+    static final long AUTO_POLL_MS = 1000L;
+    static final long AUTO_SETTLE_MS = 2000L;   // a phone that opens iAP2 itself does so within this
+    static final long AUTO_GAP_MS = 25000L;     // one attempt of libbtiap gives up after 20 s
+    static final int AUTO_TRIES = 12;
     static final int AUTO_NONE = 0;
     static final int AUTO_REQUEST = 1;
     /** D-088: marker wcarhmi.nobtout - no connect_out requests */
     static volatile boolean noout;
     private static long autoPollAt = -1L, autoSeenAt = -1L;
-    private static boolean autoSent, autoBroken;
+    private static boolean autoBroken;
+    private static long autoSentAt = -1L;
+    private static int autoSent;
     private static String autoErr = "";
 
     /** D-088: hand the phone's address to libbtiap's connect_out (ASL thread; never throws) */
@@ -239,26 +243,31 @@ final class BtDsi {
     /**
      * D-088: the automatic request, one step per poll of the phone's service set (synchronized; pure apart from the
      * per-connection state). services 0 = not connected: the state starts again. A link (stage BT_LINK or later)
-     * during the connection settles it - the phone opened iAP2 itself, or a session ran; after the session the car
-     * does not reopen it. Otherwise, once the phone has been up AUTO_SETTLE_MS, one request while allowed.
+     * is what we want: nothing to ask. Otherwise, once the phone has been up AUTO_SETTLE_MS, it is asked, again every
+     * AUTO_GAP_MS and at most AUTO_TRIES times; a link that was up and is lost starts this afresh (ignition off and on).
      */
     static synchronized int autoStep(int services, boolean allowed, boolean linked, long now) {
         if (services == 0) {
             autoSeenAt = -1L;
-            autoSent = false;
+            autoSentAt = -1L;
+            autoSent = 0;
             return AUTO_NONE;
         }
         if (autoSeenAt < 0L || now < autoSeenAt) {
             autoSeenAt = now;
         }
-        if (linked) {
-            autoSent = true;
+        if (linked) {                            // up: when it is lost later the phone is asked again, from the settle time on
+            autoSeenAt = now;
+            autoSentAt = -1L;
+            autoSent = 0;
             return AUTO_NONE;
         }
-        if (autoSent || !allowed || now - autoSeenAt < AUTO_SETTLE_MS) {
+        if (!allowed || autoSent >= AUTO_TRIES || now - autoSeenAt < AUTO_SETTLE_MS
+                || (autoSentAt >= 0L && now >= autoSentAt && now - autoSentAt < AUTO_GAP_MS)) {
             return AUTO_NONE;
         }
-        autoSent = true;
+        autoSent++;
+        autoSentAt = now;
         return AUTO_REQUEST;
     }
 
@@ -266,7 +275,12 @@ final class BtDsi {
     static synchronized void autoReset() {
         autoPollAt = -1L;
         autoSeenAt = -1L;
-        autoSent = false;
+        autoSentAt = -1L;
+        autoSent = 0;
+    }
+
+    static synchronized int autoTry() {
+        return autoSent;
     }
 
     /** D-088, poll thread: every AUTO_POLL_MS read the phone's service set on the ASL thread and apply autoStep */
@@ -289,6 +303,7 @@ final class BtDsi {
                 try {
                     Object[] dev = find(null, name);
                     int svc = dev == null ? 0 : ((Integer) dev[1]).intValue();
+                    firstState = svc == 0 ? 0 : 1;
                     if (autoStep(svc, allowed && !noout, linked, now) == AUTO_REQUEST) {
                         requestIap((String) dev[0], "the phone has been connected over Bluetooth for "
                                 + (AUTO_SETTLE_MS / 1000L) + " s (services 0x" + Integer.toHexString(svc)
@@ -510,6 +525,143 @@ final class BtDsi {
             // older layout: activeServiceTypes alone
         }
         return new Object[]{e[0], new Integer(services(active, conn))};
+    }
+
+    // ---- first connection (added for the G13 trial card): wcard_v2 has no remembered phone yet, so autoConnect() above has no
+    //      name to look for, and iOS does not open iAP2 itself when the car made the Bluetooth connection.
+    /** written by install.sh when the session arms connect_out, removed by uninstall.sh */
+    static String ARMED = "/dev/shmem/btiap.connect";
+    static final long FIRST_GAP_MS = 25000L;     // one attempt of libbtiap gives up after 20 s
+    static final int FIRST_TRIES = 12;
+    private static long firstPollAt = -1L, firstSeenAt = -1L, firstSentAt = -1L;
+    private static int firstSent;
+    private static String firstLog = "";
+
+    private static volatile int firstState = -1;
+
+    /** for the settings page: -1 not known, 0 no phone on Bluetooth, 1 a phone is connected */
+    static int firstState() {
+        return firstState;
+    }
+
+    static synchronized int firstTry() {
+        return Math.max(firstSent, autoSent);
+    }
+
+    static synchronized void firstReset() {
+        firstState = -1;
+        firstPollAt = -1L;
+        firstSeenAt = -1L;
+        firstSentAt = -1L;
+        firstSent = 0;
+    }
+
+    /** one step per poll (pure apart from its state): after the settle time ask, then again every FIRST_GAP_MS, FIRST_TRIES per
+     *  Bluetooth connection; an iAP2 link settles it */
+    static synchronized int firstStep(int services, boolean allowed, boolean linked, long now) {
+        if (services == 0) {
+            firstSeenAt = -1L;
+            firstSentAt = -1L;
+            firstSent = 0;
+            return AUTO_NONE;
+        }
+        if (firstSeenAt < 0L || now < firstSeenAt) {
+            firstSeenAt = now;
+        }
+        if (linked) {
+            firstSent = FIRST_TRIES;
+            return AUTO_NONE;
+        }
+        if (!allowed || firstSent >= FIRST_TRIES || now - firstSeenAt < AUTO_SETTLE_MS
+                || (firstSentAt >= 0L && now >= firstSentAt && now - firstSentAt < FIRST_GAP_MS)) {
+            return AUTO_NONE;
+        }
+        firstSent++;
+        firstSentAt = now;
+        return AUTO_REQUEST;
+    }
+
+    /** poll thread, only while no phone is remembered: ask the phone that is connected over Bluetooth now */
+    static void firstConnect(final boolean allowed, final boolean linked, final AslHmiSink.Log log, final long now) {
+        if (!new java.io.File(ARMED).exists()) {
+            firstReset();                        // no wireless session: nothing to ask, the tries start again with it
+            return;
+        }
+        synchronized (BtDsi.class) {
+            if (disabled || autoBroken || (firstPollAt >= 0L && now >= firstPollAt && now - firstPollAt < AUTO_POLL_MS)) {
+                return;
+            }
+            firstPollAt = now;
+        }
+        ThreadSwitchingTarget ts = ServiceManager.aslThreadSwitch;
+        if (ts == null) {
+            return;
+        }
+        ts.enqueue(new Runnable() {
+            public void run() {
+                String say;
+                try {
+                    Object[] dev = findConnected();
+                    int svc = dev == null ? 0 : ((Integer) dev[1]).intValue();
+                    firstState = dev == null ? 0 : 1;
+                    say = dev == null ? "no phone is connected over Bluetooth" : WcarHmiBridge.red((String) dev[0])
+                            + " is connected (services 0x" + Integer.toHexString(svc) + ")" + (linked ? ", iAP2 link up" : "");
+                    if (firstStep(svc, allowed && !noout, linked, now) == AUTO_REQUEST) {
+                        requestIap((String) dev[0], "first connection, try " + firstSent + " of " + FIRST_TRIES, log);
+                    }
+                } catch (LinkageError e) {
+                    synchronized (BtDsi.class) {
+                        autoBroken = true;
+                    }
+                    say = "disabled (" + e + ")";
+                } catch (Throwable t) {
+                    say = "check failed: " + t;
+                }
+                if (!say.equals(firstLog)) {
+                    firstLog = say;
+                    log.log("bt-first: " + say);
+                }
+            }
+        });
+    }
+
+    /** the better of two connected phones: hands-free (the phone) before media only (pure) */
+    static boolean better(int services, int than) {
+        return services != 0 && (than == 0 || ((services & HFP) != 0 && (than & HFP) == 0));
+    }
+
+    /** {deviceAddress, services} of the phone connected over Bluetooth now, or null */
+    private static Object[] findConnected() throws Exception {
+        Class pd = Class.forName("de.vw.mib.asl.internal.phone.ASLPhoneData");
+        Object data = pd.getMethod("getInstance", new Class[0]).invoke(null, new Object[0]);
+        HashMap map = data == null ? null : (HashMap) pd.getField("trustedBTDevices").get(data);
+        if (map == null) {
+            return null;
+        }
+        Object[] best = null;
+        int bestServices = 0;
+        synchronized (map) {
+            for (Iterator it = map.values().iterator(); it.hasNext();) {
+                Object cd = it.next();
+                Object td = cd == null ? null : cd.getClass().getField("device").get(cd);
+                String addr = td == null ? null : (String) td.getClass().getField("deviceAddress").get(td);
+                if (addr == null || norm(addr).length() != 12) {
+                    continue;
+                }
+                int[] conn = null;
+                try {
+                    conn = (int[]) cd.getClass().getField("connectedServices").get(cd);
+                } catch (Throwable t) {
+                    // older layout: activeServiceTypes alone
+                }
+                int svc = services(td.getClass().getField("activeServiceTypes").getInt(td), conn);
+                if (better(svc, bestServices)) {
+                    bestServices = svc;
+                    best = new Object[]{addr, new Integer(svc)};
+                }
+            }
+        }
+        return best;
     }
 
     /** the stock ASLPhoneData entry for mac (or the phone named name): {deviceAddress, TrustedDevice, ConnectedDevice} */

@@ -17,6 +17,9 @@ HS="$W2/hotspot.state"
 LOG="$W2/install.log"
 log() { echo "$*"; echo "$*" >> "$LOG" 2>/dev/null; }
 uap() { "$UAPUTL" -i uap0 "$@"; }
+# K4525: rename() over an existing file in /dev/shmem fails ("Function not implemented"), so a plain mv only ever wrote the
+# first status.  The readers accept a snapshot only when its last line is there, so copying over it is safe.
+shmv() { mv "$1" "$2" 2>/dev/null || { cat "$1" > "$2" && rm -f "$1"; } 2>/dev/null; }
 log "== wcard v2.6 uninstall"
 # stage-H HMI popup log (only present when the stage-H jar is installed): keep this session's popup decisions
 [ -f "$SHMEM/wcarhmi.log" ] && cp "$SHMEM/wcarhmi.log" "$W2/wcarhmi.log" 2>/dev/null
@@ -27,6 +30,14 @@ slay wcard_v2 2>/dev/null
 [ -f "$W2/iap2btd.pid" ] && slay -f "$(cat "$W2/iap2btd.pid")" 2>/dev/null
 [ -f "$W2/iap2btd_tun.pid" ] && slay -f "$(cat "$W2/iap2btd_tun.pid")" 2>/dev/null   # D-071 tunnel instance
 slay iap2btd 2>/dev/null
+# one that hangs keeps its port, and the next session's daemon could not start
+if pidin arg 2>/dev/null | grep -qE '[w]card_v2 -p|[i]ap2btd --'; then
+  sleep 1; slay -f -s 9 wcard_v2 iap2btd 2>/dev/null
+fi
+if [ -f "$W2/mdnsd.ours" ]; then
+  pidin arg 2>/dev/null | grep -q '[d]io_manager' || slay -f mdnsd 2>/dev/null
+  mv "$W2/mdnsd.ours" "$W2/mdnsd.was" 2>/dev/null
+fi
 rm -f "$W2/iap2btd.pid" "$W2/iap2btd_tun.pid"
 
 # D-092: stop the 5 GHz lab ladder first, so it cannot change the AP while it is being reverted
@@ -139,7 +150,7 @@ fi
 w_snapshot() {   # $1 path, $2 src
   { echo "proto=2"; echo "src=$2"; echo "run=${WCAR_RUN:-}"; echo "seq=1"; echo "hb=1"; echo "stage=0"; echo "err=";
     echo "hmi=OFF"; echo "state=STOPPED"; echo "detail=uninstall"; echo "peer="; echo "t=0"; echo "version=wcard-uninstall-2.7"; \
-  } > "$1.tmp" 2>/dev/null && mv "$1.tmp" "$1" 2>/dev/null
+  } > "$1.tmp" 2>/dev/null && shmv "$1.tmp" "$1" 2>/dev/null
 }
 w_snapshot "$STATUS" air
 [ -n "${W2_ARMFILE:-}" ] && w_snapshot "$W2_ARMFILE" arm

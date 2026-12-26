@@ -54,6 +54,8 @@ typedef struct {
                              * LIVI does not send, our latency values); 0 = one identity + LIVI's /info key set and latencies */
     u32  max_fps;           /* D-075: /info displays[0] maxFPS (-V 30|60; 0 = 30, the stock dio_manager.json value) */
     int  night;             /* D-079: the car's day/night (stage H, datapool 1583): /info nightMode + appearance */
+    int  bar;               /* owner's choice of the CarPlay bar: 0 = the phone's own choice, 1 left, 2 right, 3 bottom */
+    int  look;              /* owner's choice: 0 = as the car's lights, 1 always light, 2 always dark */
     int  car_nav;           /* D-079: the car's own navigation is guiding at session start: /info appState 3 state */
 } wcar_cfg;
 #define OEM_PNG_MAX (48 * 1024)     /* larger icons are refused at start (stock MIB3's VW icon: 6253 B, 104x104) */

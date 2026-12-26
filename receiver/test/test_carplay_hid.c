@@ -67,6 +67,15 @@ int main(void) {
           !strcmp(sent_uuid[4], g_uuid[CPDEV_TOUCH]));
     cphid_forward('T', 5, 6, 2);    /* lift */
     CHECK(nsent == 6 && sent_rep[5][1] == 0);
+    {   /* the picture is smaller than its window on the screen: the finger is scaled to the picture */
+        int n0 = nsent;
+        cphid_set_window(1264, 640); cphid_set_display(944, 480);
+        cphid_forward('T', 1263, 639, 0); cphid_forward('T', 632, 320, 1); cphid_forward('T', 0, 0, 2);
+        int x = sent_rep[n0][2] | sent_rep[n0][3] << 8, y = sent_rep[n0][4] | sent_rep[n0][5] << 8;
+        int mx = sent_rep[n0 + 1][2] | sent_rep[n0 + 1][3] << 8, my = sent_rep[n0 + 1][4] | sent_rep[n0 + 1][5] << 8;
+        CHECK(x == 943 && y == 479 && mx == 472 && my == 240 && !sent_rep[n0 + 2][2] && !sent_rep[n0 + 2][4]);
+        cphid_set_window(0, 0); cphid_set_display(1264, 640); nsent = n0;
+    }
     cphid_forward('R', 1, 0, 0);    /* knob right: wheel +1 then rest */
     CHECK(nsent == 8 && sent_rlen[6] == 4 && sent_rep[6][3] == 1 && sent_rep[7][3] == 0 && !strcmp(sent_uuid[6], g_uuid[CPDEV_KNOB]));
     cphid_forward('R', -1, 0, 0);
