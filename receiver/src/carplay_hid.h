@@ -50,6 +50,7 @@ void cphid_set_window(int win_w, int win_h);
 #define CPHID_MEDIA_PREV       5
 #define CPHID_MEDIA_NAV        6
 int cphid_play(void);                    /* the key that only starts, never play/pause */
+int cphid_pause(void);            /* the key that only stops */
 unsigned cphid_user_inputs(void);        /* touches, keys and knob steps forwarded so far */
 /* telephony device indices */
 #define CPHID_TEL_HOOK         1

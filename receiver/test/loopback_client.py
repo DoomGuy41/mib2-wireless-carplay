@@ -469,6 +469,11 @@ if arq and stp:
     with open(arq, 'w') as f: f.write('take=1\nseq=2\n')
     assert ev_next_cmd('changeModes', timeout=1.5) is None
     print('main audio take: the car already owns it (maud=2) -> request #2 not sent')
+    # the mute key: give back (unborrow, no constraints) while the car owns the sound; borrow while the phone does
+    with open(arq, 'w') as f: f.write('take=4\nseq=3\n')
+    got = ev_next_cmd('changeModes'); rd = got and got['params']['resources'][0]
+    assert rd == {'resourceID': 2, 'transferType': 4, 'transferPriority': 500}, got
+    print('mute over: take=4 from stage H -> changeModes {resourceID 2, unborrow}')
     mc = {'type': 'modesChanged', 'params': {'appStates': [], 'resources': [{'resourceID': 2, 'entity': 1}]}}
     head, _ = c5.rtsp('POST', '/command', plistlib.dumps(mc, fmt=plistlib.FMT_BINARY)); assert head.startswith(b'RTSP/1.0 200'), head
     for _ in range(50):
@@ -476,6 +481,13 @@ if arq and stp:
         time.sleep(0.05)
     assert 'maud=1\n' in open(stp).read()
     print('main audio take: the phone took it back (play in CarPlay) -> status maud=1 for stage H')
+    with open(arq, 'w') as f: f.write('take=3\nseq=4\n')
+    got = ev_next_cmd('changeModes'); rd = got and got['params']['resources'][0]
+    assert rd == {'resourceID': 2, 'transferType': 3, 'transferPriority': 500, 'takeConstraint': 100, 'borrowConstraint': 100,
+                  'unborrowConstraint': 100}, got
+    with open(arq, 'w') as f: f.write('take=4\nseq=5\n')
+    assert ev_next_cmd('changeModes', timeout=1.5) is None
+    print('mute: take=3 -> changeModes {resourceID 2, borrow}; give back while the phone owns it -> not sent')
 # D-071: iAP2 inside the session. A fake engine on the -Y socket; the phone's 'comm' package on the sealed type-130
 # tunnel reaches it, and its reply comes back to the phone as a sealed iAPSendMessage on the event channel.
 if IAP_SOCK:

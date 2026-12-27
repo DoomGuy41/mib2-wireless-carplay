@@ -258,6 +258,7 @@ public final class WcarHmiBridge implements Runnable {
         private final AudioFocusPolicy audioPolicy = new AudioFocusPolicy();
         private int lastAudioDesire = -1;
         private int lastTakes;                 // D-089: the last main-audio take count written to AUD_REQ
+        private int lastSoundReq;
         private boolean nocomm;                // D-090: wcarhmi.nocomm
         private boolean lastAlt;
         private long lastTap = -1L;
@@ -585,6 +586,10 @@ public final class WcarHmiBridge implements Runnable {
                     CanvasTouch.releaseIfLeft();             // D-069: no stuck finger when the canvas is left mid-press
                     // D-069 audio focus: desire from the daemon's audio=/atype= + gate, executed on the CarPlay task
                     int ad = this.audioPolicy.desire(this.on && !this.noaudio, v.stage, v.audio, v.atype, gateIdle && !v.wired, now);
+                    if (ad == AudioFocusPolicy.RELEASE && this.on && !this.noaudio && v.stage >= StatusV2.CONNECTED && gateIdle
+                            && !v.wired && AUDIO_ENABLED && AudioFocus.quiet()) {
+                        ad = AudioFocusPolicy.HOLD;          // silent because of the mute key: stay the car's source
+                    }
                     if (ad != this.lastAudioDesire || v.alt != this.lastAlt) {
                         log("audio: desire " + AudioFocusPolicy.name(ad) + " (on=" + (this.on ? 1 : 0) + " noaudio="
                                 + (this.noaudio ? 1 : 0) + " stage=" + v.stage + " audio=" + (v.audio ? 1 : 0)
@@ -607,6 +612,15 @@ public final class WcarHmiBridge implements Runnable {
                                 log(AslFeedbackSink.writeAtomically(AUD_REQ, body)
                                         ? "audio: main audio take #" + tk + " requested (wcard_v2 asks the phone to pause; a play in CarPlay takes it back)"
                                         : "audio: main audio take request could not be written");
+                                this.lastSoundReq = AudioFocus.soundRequests();      // a take ends a mute
+                            }
+                            int sr = AudioFocus.soundRequests();
+                            if (sr != this.lastSoundReq) {
+                                this.lastSoundReq = sr;
+                                if (!AslFeedbackSink.writeAtomically(AUD_REQ, "take=" + AudioFocus.soundRequestKind() + "\nseq="
+                                        + (int) ((now / 100L) % 2000000000L) + "\n")) {
+                                    log("audio: mute request could not be written");
+                                }
                             }
                         } catch (LinkageError e) {
                             AUDIO_ENABLED = false;   // CarPlay ASL types not resolvable here: stop trying

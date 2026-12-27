@@ -31,6 +31,7 @@
 #include "media.h"
 #include "vrecover.h"
 #include "resume.h"
+#include "mute.h"
 #include "content.h"
 #include "carplay_input.h"
 #include "carplay_hid.h"
@@ -231,7 +232,8 @@ static u32 g_mode_seq;
 /* D-079: stage H's files - the car's day/night (-g "night=0|1") and the car navigation's request to take or give back
  * turn-by-turn (-k "tbt=1|-1" + "seq=N"); "" = off */
 static const char *g_nightfile = "", *g_navreq = "";
-/* D-089: stage H's "the car took the main audio" request file (-j "take=1" + "seq=N"); "" = off */
+/* D-089: stage H's "the car took the main audio" request file (-j "take=1" + "seq=N"); "" = off. take=3 borrow (the car was
+ * muted), take=4 give back: see mute.h */
 static const char *g_audreq = "";
 static u32 g_audreq_done;                /* the last take request seq handled */
 static int g_night_sent = -1;            /* the nightMode last sent in this session (-1 = none yet) */
@@ -1544,6 +1546,8 @@ static void scr_input(const u8 *b, u32 n, long now)
 
 /* the music stopped by itself right after the start of the session: resume.h */
 static resume g_resume = { -1, -1, 0, 0, 1 };
+static mutest g_mute;
+static int music_flows(void) { return g_as[0].flag && (g_as[0].stype == 102 || !strcmp(g_as[0].atype, "media")); }
 static const char *np_file(void)
 {
 #ifdef WCAR_HOST
@@ -1560,10 +1564,17 @@ static void resume_poll(long now)
     int n = read_file(np_file(), (u8 *)b, (int)sizeof(b) - 1);
     b[n > 0 ? n : 0] = 0;
     int st = strstr(b, "\nstatus=pause\n") ? 'z' : strstr(b, "\nstatus=play\n") ? 'p' : 0;
-    int music = g_as[0].flag && (g_as[0].stype == 102 || !strcmp(g_as[0].atype, "media"));
+    int music = music_flows();
     int free = !g_mode_call && g_mode_speech <= 0 && g_mode_aud != 2;
     if (resume_step(&g_resume, music, st, free, cphid_user_inputs(), now))
         wlog("media: the music paused by itself %ld ms after the start - play sent (%d, try %d)\n", now - g_resume.first, cphid_play(), g_resume.tries);
+}
+
+static void mute_poll(long now)
+{
+    int k = mute_step(&g_mute, music_flows(), g_mode_aud, !g_mode_call && g_mode_speech <= 0, now);
+    if (k == MUTE_KEY_PAUSE) wlog("mute: the phone goes on playing - pause sent (%d)\n", cphid_pause());
+    if (k == MUTE_KEY_PLAY) wlog("mute: sound is back but the phone stays silent - play sent (%d)\n", cphid_play());
 }
 
 /* every 10 s, only when something was late: was it the radio link or this program? */
@@ -1622,7 +1633,7 @@ static void aux_readable(int i)
         if (g_aux[i].stype == 130) tun_attach(slot);
         if (g_aux[i].stype == 110) {
             set_state(g_aux[i].conn, "STREAMING", "screen stream connected");
-            if (g_media) { g_media_owner_conn = g_aux[i].conn; content_reset(); resume_reset(&g_resume); g_lnk.snd = g_lnk.vid = 0; g_lnk.have = 0; }
+            if (g_media) { g_media_owner_conn = g_aux[i].conn; content_reset(); resume_reset(&g_resume); mute_reset(&g_mute); g_lnk.snd = g_lnk.vid = 0; g_lnk.have = 0; }
             scr_attach(slot);
         }
         return;
@@ -1916,7 +1927,8 @@ static void navreq_poll(long now)
  * names priority 100/500 and constraints 100/500/1000 at 0x157440..0x157494; our /info modes use the same encoding).
  * Like stock, only while the phone owns the main audio. The phone pauses; a play in CarPlay takes it back
  * (modesChanged audio=1 -> maud=1), and stage H then asks for the car's source again. A request written while no
- * session runs is consumed unsent: it must never pause the phone at the start of the next session. */
+ * session runs is consumed unsent: it must never pause the phone at the start of the next session.
+ * take=3 / take=4: the mute key, as stock borrowMainAudio (getRessourceRequest(4)) / unborrowMainAudio (5). */
 static void audreq_poll(long now)
 {
     static long last = -1000000L;
@@ -1926,11 +1938,26 @@ static void audreq_poll(long now)
     int take = small_int(g_audreq, "take", 0, &ft);
     u32 seq = (u32)small_int(g_audreq, "seq", 0, &fs);
     if (!ft || !fs || seq == g_audreq_done) return;
-    if (take != 1 || !any_session()) { g_audreq_done = seq; return; }
+    if ((take != 1 && take != 3 && take != 4) || !any_session()) { g_audreq_done = seq; return; }
     if (g_ev.aux < 0) return;                         /* the event channel comes up shortly after the session */
-    if (g_mode_aud != 1) {
+    const char *what = take == 1 ? "take" : take == 3 ? "borrow" : "give back";
+    static u32 begun; static int any;                 /* a request whose sending has to be tried again does its part here once */
+    int first = !any || begun != seq;
+    any = 1; begun = seq;
+    if (take == 1 && first) mute_reset(&g_mute);      /* another source of the car: not a mute any more */
+    if (take == 3 && first) mute_quiet(&g_mute, music_flows(), now);
+    if (take == 4 && first) {
+        mute_back(&g_mute, now);
+        /* the car had paused this output under our feet; with the cable it is always opened anew after a mute. The next
+         * sound opens it again. Never during a call */
+        if (media_audio_active(0) && !g_as[0].mic_port) {
+            wlog("mute: over - the sound output is opened anew\n");
+            media_audio_stop(0);
+        }
+    }
+    if (take == 4 ? g_mode_aud == 1 : g_mode_aud != 1) {
         g_audreq_done = seq;
-        wlog("modes: main audio take #%u not sent - the phone does not own the main audio (owner %d)\n", seq, g_mode_aud);
+        wlog("modes: main audio %s #%u not sent - owner is %d\n", what, seq, g_mode_aud);
         return;
     }
     static bpw w;
@@ -1941,15 +1968,17 @@ static void audreq_poll(long now)
     int rs = bpw_add(&w, pa, "resources", bpw_array(&w));
     int rd = bpw_add(&w, rs, 0, bpw_dict(&w));
     bpw_kint(&w, rd, "resourceID", 2);                /* main audio */
-    bpw_kint(&w, rd, "transferType", 1);              /* take */
+    bpw_kint(&w, rd, "transferType", take);           /* 1 take, 3 borrow, 4 unborrow */
     bpw_kint(&w, rd, "transferPriority", 500);        /* userInitiated */
-    bpw_kint(&w, rd, "takeConstraint", 100);          /* anytime: a play in CarPlay takes it back */
-    bpw_kint(&w, rd, "borrowConstraint", 100);
-    bpw_kint(&w, rd, "unborrowConstraint", 100);
-    bpw_kstr(&w, pa, "reasonStr", "car audio source changed");
+    if (take != 4) {                                  /* stock leaves the constraints out when it gives back */
+        bpw_kint(&w, rd, "takeConstraint", 100);      /* anytime: a play in CarPlay takes it back */
+        bpw_kint(&w, rd, "borrowConstraint", 100);
+        bpw_kint(&w, rd, "unborrowConstraint", 100);
+    }
+    bpw_kstr(&w, pa, "reasonStr", take == 1 ? "car audio source changed" : take == 3 ? "car muted" : "car mute over");
     if (send_command_plist("changeModes", &w, r) != 0) return;
     g_audreq_done = seq;
-    wlog("modes: changeModes main audio TAKE sent to the phone (the car's source changed, request #%u)\n", seq);
+    wlog("modes: changeModes main audio %s sent to the phone (request #%u)\n", what, seq);
 }
 
 /* D-068: the car microphone to the phone (telephony / Siri). Captured mono S16LE from the stock AudioStream input
@@ -2561,6 +2590,7 @@ int main(int argc, char **argv)
         status_heartbeat(now);
         media_drain(now);
         resume_poll(now);
+        mute_poll(now);
         link_report(now);
         { long t = now_ms() - now; if (t > g_lnk.loop) g_lnk.loop = t; }
     }

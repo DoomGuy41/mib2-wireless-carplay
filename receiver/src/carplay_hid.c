@@ -182,6 +182,7 @@ static int knob_momentary(int buttons, int wheel) {
  *   'R' dir          -> knob rotation */
 static unsigned g_user_inputs;
 unsigned cphid_user_inputs(void) { return g_user_inputs; }
+int cphid_pause(void) { return click_index(CPDEV_MEDIA, CPHID_MEDIA_PAUSE); }
 int cphid_play(void) { return click_index(CPDEV_MEDIA, CPHID_MEDIA_PLAY); }
 static int cphid_forward(int kind, int a, int b, int c) {
     g_user_inputs++;

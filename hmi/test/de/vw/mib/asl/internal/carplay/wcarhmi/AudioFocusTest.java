@@ -180,6 +180,29 @@ public class AudioFocusTest {
         check(v.step(true, true, 3, t + 111000) == VoicePolicy.NONE && v.step(false, true, 3, t + 130000) == VoicePolicy.NONE
                 && v.step(false, false, 3, t + 131000) == VoicePolicy.NONE, "voice: cable session owns it - never released by us");
 
+        // ---- the mute key
+        final int N = MutePolicy.NONE, Q = MutePolicy.QUIET, B = MutePolicy.BACK;
+        MutePolicy m = new MutePolicy();
+        check(m.step(true, true, false, true, true, 1, t) == N && !m.holds(t), "mute: nothing while music plays");
+        check(m.step(true, true, true, false, true, 1, t + 1000) == Q && m.holds(t + 1000), "mute: the phone is asked to pause, route kept");
+        check(m.step(true, true, true, false, true, 1, t + 2000) == N && m.step(true, true, true, false, false, 2, t + 3000) == N
+                && m.step(true, true, true, false, false, 2, t + 600000) == N && m.holds(t + 600000), "mute: asked once, kept for as long as it lasts");
+        check(m.step(true, true, false, false, false, 2, t + 601000) == N && m.step(true, true, true, false, false, 2, t + 609000) == N,
+                "mute: a spoken direction on top does not end it");
+        check(m.step(true, true, false, true, false, 2, t + 610000) == B && m.step(true, true, false, true, false, 1, t + 611000) == N,
+                "mute over: the sound goes back, once");
+        check(m.holds(t + 612000) && !m.holds(t + 626000), "mute over: the route waits 15 s for the music");
+        m.step(true, true, true, false, true, 1, t + 700000);
+        m.step(true, true, true, false, false, 2, t + 701000);
+        check(m.step(true, true, true, false, true, 1, t + 705000) == MutePolicy.UNMUTE && m.step(true, true, true, false, true, 1, t + 706000) == N
+                && m.step(true, true, false, true, true, 1, t + 707000) == B, "mute: music started by the user ends it");
+        m.step(true, true, true, false, true, 1, t + 800000);
+        check(m.step(true, false, true, false, false, 2, t + 801000) == N && !m.holds(t + 801000)
+                && m.step(true, true, false, true, true, 1, t + 810000) == N, "mute: another source chosen - forgotten");
+        m.step(true, true, true, false, true, 1, t + 900000);
+        check(m.step(true, true, false, false, false, 2, t + 910000) == N && m.step(true, true, false, false, false, 2, t + 916000) == B,
+                "mute: never reported as audible again - given back after 15 s");
+
         AudioChannelPolicy alt = new AudioChannelPolicy("ALT", new int[]{155}, true, 500L);
         check(alt.step(false, true, false, false, t) == AudioChannelPolicy.NONE, "alt: disabled -> nothing (inert)");
         check(alt.step(true, true, false, true, t) == AudioChannelPolicy.NONE, "alt: stock channel busy -> not ours to set");

@@ -5,6 +5,7 @@
 #include "content.h"
 #include "vrecover.h"
 #include "resume.h"
+#include "mute.h"
 static int fails;
 static void check(int ok, const char *what) { printf("%s %s\n", ok ? "PASS" : "FAIL", what); if (!ok) fails++; }
 static u8 big[600 * 1024];
@@ -71,6 +72,24 @@ int main(void)
     resume_reset(&m); resume_step(&m, 1, 'p', 1, 5, 0);
     for (sent = 0, t = 1000; t < 9000; t += 250) sent += resume_step(&m, 0, 'z', 1, 5, t);
     check(sent == 2, "at most two tries");
+    mutest u; int k[3] = { 0, 0, 0 };
+#define RUN(from, to, play, own, fr) for (t = from; t < to; t += 250) k[mute_step(&u, play, own, fr, t)]++
+#define CLR k[1] = k[2] = 0
+    mute_reset(&u); RUN(0, 5000, 1, 1, 1); check(!k[1] && !k[2], "mute: nothing without a request");
+    mute_quiet(&u, 1, 5000); RUN(5000, 6000, 1, 1, 1); RUN(6000, 60000, 0, 2, 1);
+    mute_back(&u, 60000); RUN(60000, 61000, 0, 2, 1); RUN(61000, 90000, 1, 1, 1);
+    check(!k[1] && !k[2] && !u.st, "mute: the phone pauses and goes on by itself - no key");
+    mute_quiet(&u, 1, 100000); RUN(100000, 105000, 1, 1, 1); RUN(105000, 160000, 0, 1, 1);
+    check(k[1] == 1 && !k[2], "mute: a phone that goes on playing gets pause, once");
+    mute_back(&u, 160000); RUN(160000, 200000, 0, 1, 1); check(k[1] == 1 && k[2] == 1, "mute over: still silent - play, once");
+    CLR; mute_quiet(&u, 0, 200000); RUN(200000, 210000, 0, 1, 1); mute_back(&u, 210000); RUN(210000, 230000, 0, 1, 1);
+    check(!k[1] && !k[2], "mute without music: nothing is started afterwards");
+    mute_quiet(&u, 1, 300000); RUN(300000, 301000, 0, 2, 1); RUN(301000, 320000, 1, 1, 1);
+    check(!k[1], "mute: music the user starts meanwhile is left alone");
+    mute_back(&u, 320000); RUN(320000, 340000, 0, 1, 0); check(!k[2] && !u.st, "mute over during a call: nothing started");
+    mute_quiet(&u, 1, 400000); RUN(400000, 401000, 0, 2, 1); mute_back(&u, 401000); RUN(401000, 402000, 0, 2, 1);
+    mute_quiet(&u, 0, 402000); RUN(402000, 410000, 0, 2, 1); mute_back(&u, 410000); RUN(410000, 430000, 0, 1, 1);
+    check(k[2] == 1, "muted twice in a row: the music is not forgotten");
     printf(fails ? "%d FAILED\n" : "VRECOVER ALL PASS\n", fails);
     return fails != 0;
 }

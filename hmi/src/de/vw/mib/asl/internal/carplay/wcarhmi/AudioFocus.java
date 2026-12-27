@@ -71,6 +71,11 @@ final class AudioFocus extends AbstractTarget {
     private final AudioFocusPolicy media = new AudioFocusPolicy();
     private AudioChannelPolicy alt, alert, tel, speech;
     private final VoicePolicy voice = new VoicePolicy();
+    private final MutePolicy mute = new MutePolicy();
+    private static volatile boolean quiet;        // the mute key: the phone is silent because of it
+    private static volatile int soundReq;         // counts the requests below
+    private static volatile int soundKind;        // 3 borrow, 4 give back (wcard_v2 -j take=)
+    private long lastUnlock = -1L;
     private String lastView = "";
     private boolean linked;
     private String lastFail = "";
@@ -160,6 +165,19 @@ final class AudioFocus extends AbstractTarget {
         return i == null ? 0 : i.media.takes();
     }
 
+    /** the phone is silent because the car is muted (or just was): its silence is no reason to leave CarPlay */
+    static boolean quiet() {
+        return quiet;
+    }
+
+    static int soundRequests() {
+        return soundReq;
+    }
+
+    static int soundRequestKind() {
+        return soundKind;
+    }
+
     public void gotEvent(EventGeneric e) throws Exception {
         int id = e.getReceiverEventId();
         try {
@@ -237,6 +255,27 @@ final class AudioFocus extends AbstractTarget {
         } else if (vo == VoicePolicy.RELEASE) {
             say("audio: VOICE connection " + VoicePolicy.CHANNEL + " released");
             a.releaseAudioConnection(VoicePolicy.CHANNEL, false);  // CarPlayAudiohandling.releaseAllConnections
+        }
+        // ---- the mute key, as stock does it over the cable
+        boolean ours = !s.connected && s.activeEnt && s.status162 == 3;
+        int mu = this.mute.step(in.enabled, ours, p.getCurrentMuteState(), p.getCurrentAudibleState(),
+                in.audio && AudioFocusPolicy.isMedia(in.atype), in.maud, now);
+        quiet = this.mute.holds(now);
+        if (mu == MutePolicy.UNMUTE) {
+            say("audio: MUTE - music was started while muted: mute ended");
+            a.releaseUserMute();            // ASLHandler, answer of 162 with getCurrentMuteState()
+        } else if (mu != MutePolicy.NONE) {
+            say("audio: MUTE " + (mu == MutePolicy.QUIET ? "on - the phone is asked to pause" : "over - the sound goes back to the phone")
+                    + " (maud=" + in.maud + " audio=" + (in.audio ? 1 : 0) + " volLock=" + (p.isVolumeLock() ? 1 : 0) + ")");
+            soundKind = mu == MutePolicy.QUIET ? 3 : 4;
+            soundReq++;
+        }
+        // the car drops the end of a mute while the volume of its source is locked (HsmSoundConnectionHandling.handleDeMute).
+        // Its sound manager can lock it by itself below a mute, which p.isVolumeLock() does not show: so again and again then
+        if (ours && in.enabled && this.media.unlocked() && (this.mute.muted() || p.isVolumeLock())
+                && (now - this.lastUnlock >= 2000L || now < this.lastUnlock)) {
+            this.lastUnlock = now;
+            a.changeVolumeLock(false);
         }
         // ---- main media: channel 162 through the entertainment manager
         int act = this.media.decide(in.mediaDesire, in.maud, s, now);

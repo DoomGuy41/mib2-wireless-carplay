@@ -248,6 +248,11 @@ public final class AudioFocusPolicy {
     }
 
     /** D-089: main-audio takes asked for so far (read by the poll thread) */
+    /** our route is granted and its volume was unlocked */
+    public boolean unlocked() {
+        return this.owned && this.granted && this.unlocked;
+    }
+
     public int takes() {
         return this.takes;
     }
