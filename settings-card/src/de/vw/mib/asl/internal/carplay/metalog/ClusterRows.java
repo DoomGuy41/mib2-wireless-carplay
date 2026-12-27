@@ -21,7 +21,7 @@ public final class ClusterRows {
                 return;
             }
             if (CarPlayMetaLog.isWirelessValid()) {
-                set(s, CarPlayMetaLog.getWirelessTitle(), CarPlayMetaLog.getWirelessArtist());
+                set(s, CarPlayMetaLog.getWirelessTitleRow(), CarPlayMetaLog.getWirelessArtistRow());
             } else if (connection == CARPLAY && CarPlayNowPlaying.isValid()) {
                 // cable: the rows as CarPlayMetaLog last put them into TrackInfo (cut to the line while scrolling)
                 set(s, TrackInfo.mMetaInfos[0].avdc_audio_current_track_info__title,

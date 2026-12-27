@@ -113,7 +113,11 @@ public final class CarPlayMetaLog implements DSIServiceStateListener, DSICarplay
             return;
         }
         sCfgReadAt = now;
-        int w = readIntMarker(WIDTH_MARKERS, SCROLL_DEFAULT_WIDTH);
+        int w = readIntMarker(WIDTH_MARKERS, 0);
+        sCfgOneLine = w > 0;
+        if (w <= 0) {
+            w = SCROLL_DEFAULT_WIDTH;
+        }
         if (w < 8) {
             w = 8;
         }
@@ -205,6 +209,49 @@ public final class CarPlayMetaLog implements DSIServiceStateListener, DSICarplay
         return out[0];
     }
 
+    /* The page with the song as a Golf 7 GTE's cluster draws it (photo of 26/12/2026): the title wraps onto a second line and is
+     * cut with "..." after about 14 average characters there; the artist has one line of about 15. So a title that fits two lines
+     * stands still, and only a longer one is shown in pages, of two lines each. A clustertext.width marker means one line of
+     * that width for both (the way of D-125). */
+    private static final int TITLE_WIDTH = 13, TITLE_LINES = 2, ARTIST_WIDTH = 15;
+
+    private static boolean sCfgOneLine;
+
+    private static boolean oneLine() {
+        readScrollCfg();                                    // looks at the marker files every 5 s at most
+        return sCfgOneLine;
+    }
+
+    static String titleRow(String s, int off) {
+        return oneLine() ? marquee(s, clusterWidth(), off) : rows(s, TITLE_WIDTH, TITLE_LINES, off);
+    }
+
+    static String artistRow(String s, int off) {
+        return oneLine() ? marquee(s, clusterWidth(), off) : rows(s, ARTIST_WIDTH, 1, off);
+    }
+
+    /** s whole when it fits in that many lines, else the page for this step: lines cut between words, one blank between them */
+    static String rows(String s, int w, int lines, int off) {
+        if (s == null) {
+            return "";
+        }
+        int n = page(s, w, -1, null);
+        if (n <= lines) {
+            return s;
+        }
+        int pages = (n + lines - 1) / lines, k = (off / (PAGE_STEPS * lines) % pages + pages) % pages;
+        StringBuffer b = new StringBuffer();
+        String[] out = new String[1];
+        for (int i = k * lines; i < n && i < (k + 1) * lines; i++) {
+            page(s, w, i, out);
+            if (b.length() > 0) {
+                b.append(' ');
+            }
+            b.append(out[0]);
+        }
+        return b.toString();
+    }
+
     /** cuts s into pages; returns their number, out[0] = page k */
     private static int page(String s, int w, int k, String[] out) {
         int n = 0, i = 0, len = s.length();
@@ -263,7 +310,11 @@ public final class CarPlayMetaLog implements DSIServiceStateListener, DSICarplay
     }
 
     private void scrollTick() {
-        if (!ClusterTextSwitch.isOn() || !CarPlayNowPlaying.isValid()) {
+        if (!ClusterTextSwitch.isOn()) {
+            return;
+        }
+        wirelessTick();
+        if (!CarPlayNowPlaying.isValid()) {
             return;
         }
         try {
@@ -275,15 +326,45 @@ public final class CarPlayMetaLog implements DSIServiceStateListener, DSICarplay
         }
         String ti = CarPlayNowPlaying.getTitle();
         String ar = CarPlayNowPlaying.getArtist();
-        String al = CarPlayNowPlaying.getAlbum();
-        int w = clusterWidth();
-        boolean overflow = !fits(ti, w) || !fits(ar, w) || !fits(al, w);
-        if (!overflow) {
+        int was = this.scrollOffset++;
+        String t = titleRow(ti, this.scrollOffset), a = artistRow(ar, this.scrollOffset);
+        if (!t.equals(titleRow(ti, was)) || !a.equals(artistRow(ar, was))) {          // the next page, not every step
+            this.pushRows(t, a, CarPlayNowPlaying.getAlbum(), this.lastDuration);
+        }
+    }
+
+    private static int wlOffset;
+    private static int wlPages;                 // pages sent to the cluster, for the log
+
+    /** the same for the wireless session: ClusterRows asks for the rows, a change of page only has to start it */
+    static void wirelessTick() {
+        String t, a;
+        synchronized (CarPlayMetaLog.class) {
+            if (!wlValid || wlPushed == null) {
+                return;                                     // nothing playing, or CarPlay is not the source
+            }
+            String t0 = getWirelessTitleRow(), a0 = getWirelessArtistRow();
+            wlOffset++;
+            t = getWirelessTitleRow();
+            a = getWirelessArtistRow();
+            if (t.equals(t0) && a.equals(a0)) {
+                return;
+            }
+        }
+        try {
+            if (APIFactory.getAPIFactory().getSoundService().getCurrentAudioComponent() != 6) {
+                return;
+            }
+        } catch (Throwable x) {
             return;
         }
-        this.scrollOffset++;
-        this.pushRows(marquee(ti, w, this.scrollOffset), marquee(ar, w, this.scrollOffset), marquee(al, w, this.scrollOffset), this.lastDuration);
+        wlPages++;
+        pushTrackRows(t, a, getWirelessAlbum(), 0);
     }
+
+    public static int wirelessPages() { return wlPages; }
+    public static synchronized String getWirelessTitleRow() { return titleRow(wlTitle, wlOffset); }
+    public static synchronized String getWirelessArtistRow() { return artistRow(wlArtist, wlOffset); }
 
     /* D-073: wireless CarPlay now-playing - the phone's iAP2 NowPlayingUpdate over the session tunnel, which stage H
      * reads from /dev/shmem/wcar_np.txt (wcarhmi.NowPlayingFeed). Kept apart from CarPlayNowPlaying, which follows the
@@ -315,6 +396,7 @@ public final class CarPlayMetaLog implements DSIServiceStateListener, DSICarplay
                 wlPushed = null;           // pushed (again) once CarPlay is the audio source
             } else if (!key.equals(wlPushed)) {
                 wlPushed = key;
+                wlOffset = 0;                  // a new song starts with its first page
                 push = ClusterTextSwitch.isOn();
             }
         }
@@ -486,8 +568,7 @@ public final class CarPlayMetaLog implements DSIServiceStateListener, DSICarplay
                 this.lastRowKey = key;
                 this.scrollOffset = 0;
             }
-            int w = clusterWidth();
-            this.pushRows(marquee(t, w, this.scrollOffset), marquee(a, w, this.scrollOffset), marquee(al, w, this.scrollOffset), dur);
+            this.pushRows(titleRow(t, this.scrollOffset), artistRow(a, this.scrollOffset), al, dur);
         } catch (Throwable t) {
             MetaLogSink.log("triggerBapRefresh failed: " + t);
         }

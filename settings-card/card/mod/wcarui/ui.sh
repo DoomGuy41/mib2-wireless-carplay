@@ -34,9 +34,9 @@ early() {
 	chmod 755 $W/pmlink $W/PhoneCustomer/* 2>/dev/null
 	rm -f $S/wcar_btconnect.req; : > $S/btiap.log; for f in active discoverable connect; do echo 1 > $S/btiap.$f; done
 	$W/pmlink add $W/PhoneCustomer $EB/PhoneCustomer >> $RUN/ui.log 2>&1
-	if ! head -1 $EB/PhoneCustomer/btstack 2>/dev/null | grep '^#!' >/dev/null || bt_up; then
-		ulog "early: not visible, or the car's Bluetooth was faster"; early_off; return 1
-	fi
+	if ! head -1 $EB/PhoneCustomer/btstack 2>/dev/null | grep '^#!' >/dev/null; then ulog "early: not visible"; early_off; return 1; fi
+	# a Bluetooth that came up at this very moment may or may not have it: install.sh looks whether the module was really loaded
+	bt_up && ulog "early: the car's Bluetooth started at the same time"
 	echo dir > $S/btiap.early                 # install.sh: do not restart Bluetooth, the module is in it already
 	EARLY=1; ulog "early: in place before the car's Bluetooth"; return 0
 }

@@ -52,6 +52,24 @@ public class ScrollTest {
         check(CarPlayMetaLog.marquee(s, 12, 7 * 4).equals(CarPlayMetaLog.marquee(s, 12, 0)), "starts again after the last page");
         check(CarPlayMetaLog.marquee("                              ", 5, 3).equals(""), "blanks only");
 
+        // two lines for the title: what fits stands still, a longer one changes page and nothing is lost
+        String two = "Right Here Right Now", many = "Bohemian Rhapsody - Remastered 2011 (Live at Wembley Stadium)", got = "", last = "";
+        boolean calm = true, fits2 = true;
+        for (int off = 0; off < 200; off++) {
+            calm &= CarPlayMetaLog.rows(two, 13, 2, off).equals(two);
+        }
+        check(calm, "title of two lines never moves");
+        for (int off = 0; off < 14 * 3; off++) {
+            String x = CarPlayMetaLog.rows(many, 13, 2, off);
+            fits2 &= CarPlayMetaLog.rows(x, 13, 2, 0).equals(x);
+            if (!x.equals(last)) {
+                got += strip(x);
+                last = x;
+            }
+        }
+        check(fits2 && got.startsWith(strip(many)), "long title: pages of two lines, whole text");
+        check(CarPlayMetaLog.rows(null, 13, 2, 3).equals("") && CarPlayMetaLog.rows("", 13, 2, 3).equals(""), "no title");
+
         // D-086: CarPlayMetaLog.startCanvasInput's reflective call must be allowed from this package (metalog). Trial 37:
         // CanvasInput was package-private, invoke threw IllegalAccessException and AudioFocus never got the CarPlay
         // target. Same call shape; a non-HsmTarget argument hands nothing over and starts no observer.

@@ -4,7 +4,7 @@ Settings page in App-Connect, installed with M.I.B.
 
 ONLY FOR THIS UNIT
 Firmware MHI2_ER_VWG13_K4525 (MU1367). The installer refuses any other firmware.
-The version before this one ran in one car. THIS one, merged with devkapa's changes of 26/12/2026, has not run in a car yet.
+The version before this one ran in one car. THIS one, merged with devkapa's changes of 26/12/2026, has run in an emulated unit, not in a car yet.
 Use it at your own risk.
 
 
@@ -77,7 +77,7 @@ G. IF THE SCREEN STAYS BLACK OR FROZEN AFTER INSTALLING
 
 GOOD TO KNOW
 - Turn arrows on the cluster depend on the app: Apple Maps sends them, Waze sends nothing to the car.
-- The song title and artist show on the cluster.
+- The song title and artist show on the cluster. Titles of up to two lines stand still, longer ones change page.
 
 
 CREDITS

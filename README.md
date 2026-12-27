@@ -17,12 +17,15 @@ tied to exact binary hashes and refuses to load anywhere else.
 | After ignition off and on, the car calls the phone again. Before, it stayed on "opening CarPlay": a lost Bluetooth link kept its last stage, and a phone that was only on the Wi-Fi counted as a running attempt | in use in the car; checked step by step on the emulated unit |
 | Bluetooth module in place before the car's Bluetooth starts, from the card's own starter; waits for the hotspot instead of a fixed time | in use in the car; timed on the emulated unit |
 | Turn symbols when the app names no kind of turn (from angle, text, lanes); the car now announces room for 50 turns | host-tested |
+| Song text for a cluster that gives the title two lines: what fits stands still, a longer title or artist changes page (devkapa's pages, two lines at a time). A `clustertext.width` marker gives the one-line pages back | host-tested |
+| After a Bluetooth restart the installer waits for the module instead of looking once: on a busy unit the session stayed without Bluetooth | emulated unit |
 | The album line on the cluster stays empty, it often repeated the title | in use in the car |
 | K4525's shell passes SIGTERM on to its process group: scripts are now ended with `kill -9` | emulated unit |
 | The six HMI classes that are not here can be made from your own unit's software (`settings-card/patch/`) | in use in the car |
 
 "In use in the car" is about the version **before** the merge with devkapa's changes of 26 December 2026. The merged code in this branch
-builds and passes its host tests, but has not run in a car or on the emulated unit yet. How to build the card: `settings-card/README.md`.
+has run on the emulated unit with the real firmware (install over the earlier version, early and late Bluetooth start, a simulated
+phone with music, a changing route and a call), but not in a car yet. How to build the card: `settings-card/README.md`.
 
 ## State of the original project
 

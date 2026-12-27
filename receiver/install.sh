@@ -456,6 +456,14 @@ if [ "${W2_BTIAP:-0}" = 1 ]; then
       if btiap_wait_uap0; then :; else
         log "btiap: WARNING uap0 still not answering uaputl after ${W2_BTRESET_WAIT:-75}s - the hotspot step will retry"
       fi
+      # a busy unit (just after its start) may take longer than that to run btstack again: one look came too early, and the
+      # session then stayed without Bluetooth
+      wt=0
+      while [ "$wt" -lt "${W2_BTLOAD_WAIT:-40}" ]; do
+        grep -qE 'threads started|DRY-RUN|HASH GATE|inert' "$BTIAP_LOG" 2>/dev/null && break
+        sleep 1; wt=$((wt+1))
+      done
+      [ "$wt" -gt 0 ] && log "btiap: waited ${wt}s more for the module"
       # "preload loaded" is logged before the DRY-RUN / hash-gate / address checks: only a module that
       # passed the gate and started its threads counts as armed
       if grep -q 'hash gate passed' "$BTIAP_LOG" 2>/dev/null && grep -q 'threads started' "$BTIAP_LOG" 2>/dev/null \

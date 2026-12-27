@@ -40,7 +40,7 @@ PY
 echo "== tests"
 "$JDK/bin/javac" -nowarn -encoding UTF-8 -cp "$out/classes:$LSD_JAR" -d "$out/test" $(find "$root/hmi/test" "$here/test" -name '*.java') 2>&1 | grep -v '^Note' || true
 bad=0
-for t in RowsTest $(cd "$root/hmi/test" && find . -name '*Test.java' | sed 's#^\./##; s#/#.#g; s#\.java$##' | sort); do
+for t in de.vw.mib.asl.internal.carplay.metalog.RowsTest $(cd "$root/hmi/test" && find . -name '*Test.java' | sed 's#^\./##; s#/#.#g; s#\.java$##' | sort); do
   if (cd "$root/hmi" && timeout 300 "$JDK/bin/java" -cp "$out/test:$out/classes:$LSD_JAR" "$t" "$out/test/tmp_${t##*.}" "$LSD_JAR") > "$out/test/$t.log" 2>&1; then echo "   ok    ${t##*.}"
   else echo "   FAIL  ${t##*.} (out/test/$t.log)"; bad=1; fi
 done

@@ -15,6 +15,7 @@ public final class NowPlayingFeed {
     static String PATH = "/dev/shmem/wcar_np.txt";   // overridden by the host test
     private static String lastText;
     private static boolean live;
+    private static boolean pagesSaid;                 // once per run
 
     /** parsed snapshot; null fields mean "not a complete file" */
     static final class Np {
@@ -102,6 +103,10 @@ public final class NowPlayingFeed {
                     + " album len=" + n.album.length());
         }
         live = true;
+        if (!pagesSaid && CarPlayMetaLog.wirelessPages() > 0) {
+            pagesSaid = true;
+            say(log, "nowplaying: long song text, the cluster gets it in pages");
+        }
     }
 
     private static void say(AslHmiSink.Log log, String s) {
