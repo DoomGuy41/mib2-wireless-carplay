@@ -19,6 +19,9 @@ tied to exact binary hashes and refuses to load anywhere else.
 | Turn symbols when the app names no kind of turn (from angle, text, lanes); the car now announces room for 50 turns | host-tested |
 | Song text for a cluster that gives the title two lines: what fits stands still, a longer title or artist changes page (devkapa's pages, two lines at a time). A `clustertext.width` marker gives the one-line pages back | host-tested |
 | After a Bluetooth restart the installer waits for the module instead of looking once: on a busy unit the session stayed without Bluetooth | emulated unit |
+| Lasting picture faults: up to 1024 frames wait for the decoder instead of 6, a frame the busy decoder refuses is handed over again, and after a loss a key frame is asked for (`receiver/src/vrecover.h`) | fault seen in the car, cause reproduced and fixed on the host (`receiver/test/run_video.sh`) |
+| Music pausing by itself a second after the start: a source change during the handover is no longer taken for the user's choice, and "play" is sent once if the phone pauses anyway (`receiver/src/resume.h`) | seen in the car; fix host-tested, cause not proven by a car log |
+| 350 ms of music in reserve; a log line that tells radio gaps from delays of the program | host-tested |
 | The album line on the cluster stays empty, it often repeated the title | in use in the car |
 | K4525's shell passes SIGTERM on to its process group: scripts are now ended with `kill -9` | emulated unit |
 | The six HMI classes that are not here can be made from your own unit's software (`settings-card/patch/`) | in use in the car |

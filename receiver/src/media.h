@@ -49,6 +49,7 @@ int  media_screen_start(const media_geom *g, const u8 *avcc, u32 avcclen);
 int  media_screen_frame(const u8 *annexb_au, u32 len, u64 ts_us);   /* 0 = handed to decoder */
 /* D-073: the same with a presentation delay: the decoder gets UpTicks() + delay (stock passes the phone's frame time
  * mapped to UpTicks); delay_us <= 0 = show at once */
+#define MEDIA_BUSY (-2)      /* the decoder did not take the frame: hand the same one over again a little later */
 int  media_screen_frame_at(const u8 *annexb_au, u32 len, s64 delay_us);
 void media_screen_stop(void);
 int  media_screen_active(void);

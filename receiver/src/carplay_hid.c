@@ -180,7 +180,11 @@ static int knob_momentary(int buttons, int wheel) {
  *   'K' keyId edge   -> media transport / PTT -> Siri / steering arrows -> knob
  *   'T' x y phase    -> touch report (canvas pixels = the display pixels announced in /info)
  *   'R' dir          -> knob rotation */
+static unsigned g_user_inputs;
+unsigned cphid_user_inputs(void) { return g_user_inputs; }
+int cphid_play(void) { return click_index(CPDEV_MEDIA, CPHID_MEDIA_PLAY); }
 static int cphid_forward(int kind, int a, int b, int c) {
+    g_user_inputs++;
     u8 rep[TOUCH_FINGERS * 6];
     if (kind == 'T') {
         /* phase 2 (up) = finger lifted; down/move = touching */

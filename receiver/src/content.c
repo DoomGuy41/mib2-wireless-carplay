@@ -18,15 +18,20 @@
 #include "cpstream.h"       /* cps_pcm16_swap */
 
 #define SCR_BUF_MAX   (512 * 1024)
-#define SCR_QUEUE     6
-#define SCR_AU_MAX    (256 * 1024)                 /* one Annex-B access unit (a 1264x640 IDR is well below) */
+/* Frames waiting for the decoder. One read from the network can bring dozens of small ones (after a short Wi-Fi stall), and
+ * a frame left out damages the picture until the next key frame: with room for 6 that happened. The daemon stops reading
+ * the video socket while CONTENT_BACKLOG_MAX bytes wait, so this never fills. */
+#define SCR_QUEUE     1024
+#define SCR_AU_MAX    (512 * 1024)                 /* one access unit (the parser's own limit; the stock decoder buffer holds 1 MB) */
+#define SCR_STORE     (2560 * 1024)
 #define AUD_BUF_MAX   (128 * 1024)
 
 /* ---- screen (stream 110, TCP byte stream) ---- */
 static u8  scr_buf[SCR_BUF_MAX];
 static u32 scr_len;
-static u8  scr_out[SCR_QUEUE][SCR_AU_MAX];
-static u32 scr_out_len[SCR_QUEUE], scr_out_ts_valid[SCR_QUEUE];
+static u8  scr_store[SCR_STORE];                   /* frames one after the other, each in one piece */
+static u32 scr_wpos, scr_bytes;
+static u32 scr_out_off[SCR_QUEUE], scr_out_len[SCR_QUEUE], scr_out_ts_valid[SCR_QUEUE];
 static u64 scr_out_ts[SCR_QUEUE];
 static int scr_out_isconf[SCR_QUEUE];
 static u32 scr_q_head, scr_q_count;
@@ -49,10 +54,22 @@ static int pcm_be;                                 /* payload is S16BE (CarPlay 
 
 static void q_push(const u8 *data, u32 len, u64 ts, int isconf)
 {
-    if (len > sizeof(scr_out[0])) { dropped++; return; }
+    if (len > SCR_AU_MAX) { dropped++; return; }
     if (scr_q_count == SCR_QUEUE) { dropped++; return; }   /* consumer too slow: drop new */
+    if (!scr_q_count) scr_wpos = 0;
+    else {
+        u32 tail = scr_out_off[scr_q_head];
+        if (scr_wpos > tail) {
+            if (SCR_STORE - scr_wpos < len) {
+                if (tail <= len) { dropped++; return; }
+                scr_wpos = 0;
+            }
+        } else if (tail - scr_wpos <= len) { dropped++; return; }
+    }
     u32 slot = (scr_q_head + scr_q_count) % SCR_QUEUE;
-    memcpy(scr_out[slot], data, len);
+    memcpy(scr_store + scr_wpos, data, len);
+    scr_out_off[slot] = scr_wpos;
+    scr_wpos += len; scr_bytes += len;
     scr_out_len[slot] = len;
     scr_out_ts[slot] = ts;
     scr_out_ts_valid[slot] = 1;
@@ -256,14 +273,25 @@ int content_screen_next(content_au *out)
 {
     if (!scr_q_count) return 0;
     u32 slot = scr_q_head;
-    out->data = scr_out[slot];
+    out->data = scr_store + scr_out_off[slot];
     out->len = scr_out_len[slot];
     out->ts_us = scr_out_ts[slot];
     out->is_config = scr_out_isconf[slot];
     scr_q_head = (scr_q_head + 1) % SCR_QUEUE;
-    scr_q_count--;
+    scr_q_count--; scr_bytes -= out->len;
     return 1;
 }
+
+/* the frame content_screen_next has just given stays the next one (the decoder was busy); nothing may have been fed since */
+void content_screen_unget(void)
+{
+    if (scr_q_count == SCR_QUEUE) return;
+    scr_q_head = (scr_q_head + SCR_QUEUE - 1) % SCR_QUEUE;
+    scr_q_count++; scr_bytes += scr_out_len[scr_q_head];
+}
+
+int content_screen_full(void) { return scr_bytes >= CONTENT_BACKLOG_MAX || scr_q_count >= SCR_QUEUE / 4; }
+u32 content_screen_waiting(void) { return scr_q_count; }
 
 /* ---- audio ---- */
 static void aud_push(audch *c, const u8 *pcm, u32 len)
@@ -359,7 +387,7 @@ void content_audio_reset_ch(int ch)
 
 void content_reset(void)
 {
-    scr_len = 0; scr_q_head = 0; scr_q_count = 0; aus = 0; dropped = 0; mode = 0; nal_len_size = 4;
+    scr_len = 0; scr_q_head = 0; scr_q_count = 0; scr_wpos = 0; scr_bytes = 0; aus = 0; dropped = 0; mode = 0; nal_len_size = 4;
     for (int c = 0; c < CONTENT_AUD_CH; c++) content_audio_reset_ch(c);
 }
 

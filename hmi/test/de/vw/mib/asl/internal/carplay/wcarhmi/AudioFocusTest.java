@@ -93,10 +93,10 @@ public class AudioFocusTest {
         d = new AudioFocusPolicy();
         d.decide(AudioFocusPolicy.REQUEST, stock(false, 0, false, 1), t);
         d.decide(AudioFocusPolicy.REQUEST, stock(false, 3, true, 1), t + 1000);
-        check(d.decide(AudioFocusPolicy.REQUEST, stock(false, 0, false, 1), t + 2000) == AudioFocusPolicy.A_FORGET, "source taken by the user: forget");
-        check(d.decide(AudioFocusPolicy.REQUEST, stock(false, 0, false, 1), t + 3000) == AudioFocusPolicy.A_NONE, "no re-request while audio continues");
-        check(d.decide(AudioFocusPolicy.RELEASE, stock(false, 0, false, 1), t + 4000) == AudioFocusPolicy.A_NONE, "audio stopped");
-        check(d.decide(AudioFocusPolicy.REQUEST, stock(false, 0, false, 1), t + 5000) == AudioFocusPolicy.A_REQUEST, "next play requests again");
+        check(d.decide(AudioFocusPolicy.REQUEST, stock(false, 0, false, 1), t + 12000) == AudioFocusPolicy.A_FORGET, "source taken by the user: forget");
+        check(d.decide(AudioFocusPolicy.REQUEST, stock(false, 0, false, 1), t + 13000) == AudioFocusPolicy.A_NONE, "no re-request while audio continues");
+        check(d.decide(AudioFocusPolicy.RELEASE, stock(false, 0, false, 1), t + 14000) == AudioFocusPolicy.A_NONE, "audio stopped");
+        check(d.decide(AudioFocusPolicy.REQUEST, stock(false, 0, false, 1), t + 15000) == AudioFocusPolicy.A_REQUEST, "next play requests again");
 
         // ---- D-089 (trial 39): the user picks radio -> one main-audio take; the phone pauses (maud 2) and, on a play in
         //      CarPlay, takes the main audio back (maud 1) while its stream never stopped -> request the source again
@@ -104,32 +104,50 @@ public class AudioFocusTest {
         check(d.takes() == 0, "take: none before a source change");
         d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t);
         d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 3, true, 1), t + 1000);
-        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 2000) == AudioFocusPolicy.A_FORGET && d.takes() == 1
+        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 12000) == AudioFocusPolicy.A_FORGET && d.takes() == 1
                 && d.why().indexOf("main audio take #1") >= 0, "take: radio picked -> forget + take #1");
-        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 2500) == AudioFocusPolicy.A_NONE,
+        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 12500) == AudioFocusPolicy.A_NONE,
                 "take: the phone still owns the audio (take in flight) -> no request");
-        check(d.decide(AudioFocusPolicy.REQUEST, 2, stock(false, 0, false, 1), t + 3000) == AudioFocusPolicy.A_NONE,
+        check(d.decide(AudioFocusPolicy.REQUEST, 2, stock(false, 0, false, 1), t + 13000) == AudioFocusPolicy.A_NONE,
                 "take: the car owns the main audio (maud 2) -> no request");
-        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 4000) == AudioFocusPolicy.A_REQUEST
+        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 14000) == AudioFocusPolicy.A_REQUEST
                 && d.why().startsWith("the phone took the main audio back"), "take: maud 2 -> 1 (play in CarPlay) -> request again");
-        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 3, true, 1), t + 5000) == AudioFocusPolicy.A_UNLOCK && d.takes() == 1,
+        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 3, true, 1), t + 15000) == AudioFocusPolicy.A_UNLOCK && d.takes() == 1,
                 "take: granted again, no second take");
-        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 6000) == AudioFocusPolicy.A_FORGET && d.takes() == 2,
+        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 16000) == AudioFocusPolicy.A_FORGET && d.takes() == 2,
                 "take: a second source change -> take #2");
         // the phone never confirms the take (maud stays 1): the trial-38/39 behaviour, re-request after the audio stops
-        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 7000) == AudioFocusPolicy.A_NONE,
+        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 17000) == AudioFocusPolicy.A_NONE,
                 "take: unconfirmed, audio continues -> no request");
-        check(d.decide(AudioFocusPolicy.RELEASE, 1, stock(false, 0, false, 1), t + 8000) == AudioFocusPolicy.A_NONE
-                && d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 9000) == AudioFocusPolicy.A_REQUEST,
+        check(d.decide(AudioFocusPolicy.RELEASE, 1, stock(false, 0, false, 1), t + 18000) == AudioFocusPolicy.A_NONE
+                && d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 19000) == AudioFocusPolicy.A_REQUEST,
                 "take: audio stopped, then a play -> request");
         // maud 1 without an earlier 2 is not a take-back (it is the phone's ownership before the take)
         d = new AudioFocusPolicy();
         d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t);
         d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 3, true, 1), t + 1000);
-        d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 2000);
-        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 3000) == AudioFocusPolicy.A_NONE
-                && d.decide(AudioFocusPolicy.REQUEST, -1, stock(false, 0, false, 1), t + 4000) == AudioFocusPolicy.A_NONE,
+        d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 12000);
+        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 13000) == AudioFocusPolicy.A_NONE
+                && d.decide(AudioFocusPolicy.REQUEST, -1, stock(false, 0, false, 1), t + 14000) == AudioFocusPolicy.A_NONE,
                 "take: no 2 -> 1 transition (or maud unknown) -> still suppressed");
+
+        // ---- the car leaves its Bluetooth source for CarPlay: a source that shows up for a moment is not the user's choice
+        d = new AudioFocusPolicy();
+        d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t);
+        d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 3, true, 1), t + 1000);
+        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 2000) == AudioFocusPolicy.A_FORGET && d.takes() == 0,
+                "handover: source gone 1 s after the grant -> no take, the phone is not paused");
+        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 3000) == AudioFocusPolicy.A_REQUEST, "handover: asked again at once");
+        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 3, true, 1), t + 4000) == AudioFocusPolicy.A_UNLOCK, "handover: granted again");
+        check(d.decide(AudioFocusPolicy.REQUEST, 1, stock(false, 0, false, 1), t + 20000) == AudioFocusPolicy.A_FORGET && d.takes() == 1,
+                "handover: later the radio is the user's choice again");
+        d = new AudioFocusPolicy();
+        int asked = 0;
+        for (int i = 0; i < 14; i++) {        // a user who really picks the radio at once gets it after two tries
+            int act = d.decide(AudioFocusPolicy.REQUEST, 1, i % 2 == 0 ? stock(false, 0, false, 1) : stock(false, 3, true, 1), t + i * 500L);
+            asked += act == AudioFocusPolicy.A_REQUEST ? 1 : 0;
+        }
+        check(asked <= 3 && d.takes() == 1, "handover: not fought for ever (" + asked + " requests)");
 
         // ---- never granted: forget, retry later
         d = new AudioFocusPolicy();

@@ -29,6 +29,8 @@
 #include "mfi.h"
 #include "timing.h"
 #include "media.h"
+#include "vrecover.h"
+#include "resume.h"
 #include "content.h"
 #include "carplay_input.h"
 #include "carplay_hid.h"
@@ -62,7 +64,12 @@ static char g_idpath[160];
 static int g_media;
 static const char *g_run = "";          /* -R: run id shared with install.sh / iap2btd */
 static int g_media_owner_conn = -1;      /* the connection whose stream owns the outputs */
+static int g_drop_clean;            /* the connection being closed had ended in order: no "session_lost" */
 static u32 g_media_err_streak;
+static vrec g_vr;                   /* repair of the picture after a lost frame */
+static u32 g_lost_seen;
+static long g_dec_busy;             /* since when the decoder refuses the frame at the front of the queue (0 = it does not) */
+#define DEC_BUSY_MS 500
 static int g_media_noavcc_logged;
 static long g_media_retry_at;             /* no decoder start attempt before this time (after a failure) */
 static int g_timing_fd = -1;             /* the UDP socket SETUP opened for timing (stype 0) */
@@ -377,6 +384,7 @@ static void set_state(int conn, const char *state, const char *detail)
     if (!strcmp(state, "SESSION_ENDED") || !strcmp(state, "DISCONNECTED")) {
         int had_stage7 = g_stage >= 7;
         int clean = conn >= 0 && conn < MAX_CONN && g_slot[conn].fd >= 0 && g_slot[conn].c.ss.teardown_seen;
+        clean |= g_drop_clean;
         if (had_stage7 && !clean) set_err("session_lost");
     }
     if (!strcmp(state, "SESSION") || !strcmp(state, "STREAM_SETUP")) set_err("");   /* a new attempt clears */
@@ -946,12 +954,14 @@ static void drop(int i, const char *why)
 {
     wlog("conn %d closed: %s (requests=%u, %s)\n", i, why, g_slot[i].c.requests, g_slot[i].c.encrypted ? "was encrypted" : "never encrypted");
     int had = g_slot[i].c.ss.setup_done;
+    g_drop_clean = g_slot[i].c.ss.teardown_seen;        /* the slot is empty when the state changes below */
     rtsp_close(&g_slot[i].c);
     for (int a = 0; a < MAX_AUX; a++) if (g_aux[a].fd >= 0 && g_aux[a].conn == i) aux_close(a, "control connection closed");
     if (had || g_slot[i].c.encrypted) iap_engine_close("session ended");
     close(g_slot[i].fd);
     g_slot[i].fd = -1;
     if (had || g_slot[i].c.encrypted) set_state(i, "DISCONNECTED", why);
+    g_drop_clean = 0;
 }
 
 static int listen_on(int port)
@@ -1532,6 +1542,53 @@ static void scr_input(const u8 *b, u32 n, long now)
              g_scr.p.auth_fail, (unsigned long long)g_scr.p.ctr);
 }
 
+/* the music stopped by itself right after the start of the session: resume.h */
+static resume g_resume = { -1, -1, 0, 0, 1 };
+static const char *np_file(void)
+{
+#ifdef WCAR_HOST
+    const char *e = getenv("WCAR_HOST_NP"); if (e) return e;
+#endif
+    return "/dev/shmem/wcar_np.txt";
+}
+static void resume_poll(long now)
+{
+    static long last;
+    if (g_resume.done || (now - last < 250 && now >= last)) return;
+    last = now;
+    char b[128] = "";                                   /* status= is the fourth line */
+    int n = read_file(np_file(), (u8 *)b, (int)sizeof(b) - 1);
+    b[n > 0 ? n : 0] = 0;
+    int st = strstr(b, "\nstatus=pause\n") ? 'z' : strstr(b, "\nstatus=play\n") ? 'p' : 0;
+    int music = g_as[0].flag && (g_as[0].stype == 102 || !strcmp(g_as[0].atype, "media"));
+    int free = !g_mode_call && g_mode_speech <= 0 && g_mode_aud != 2;
+    if (resume_step(&g_resume, music, st, free, cphid_user_inputs(), now))
+        wlog("media: the music paused by itself %ld ms after the start - play sent (%d, try %d)\n", now - g_resume.first, cphid_play(), g_resume.tries);
+}
+
+/* every 10 s, only when something was late: was it the radio link or this program? */
+static struct { long t0, snd, vid; u32 sn, vn, lost; long smax, vmax, loop; int have; u16 seq; } g_lnk;
+static void link_mark(int video, int rtpseq, long now)
+{
+    long *l = video ? &g_lnk.vid : &g_lnk.snd, gap = *l ? now - *l : 0;
+    *l = now;
+    if (!video) {
+        u16 d = (u16)(rtpseq - g_lnk.seq);
+        if (g_lnk.have && d > 1 && d < 1000) g_lnk.lost += d - 1u;
+        g_lnk.seq = (u16)rtpseq; g_lnk.have = 1;
+        if (gap > 120 && gap < 3000) { g_lnk.sn++; if (gap > g_lnk.smax) g_lnk.smax = gap; }
+    } else if (gap > 250 && gap < 3000) { g_lnk.vn++; if (gap > g_lnk.vmax) g_lnk.vmax = gap; }
+}
+static void link_report(long now)
+{
+    if (!g_lnk.t0) g_lnk.t0 = now;
+    if (now - g_lnk.t0 < 10000 && now >= g_lnk.t0) return;
+    if (g_lnk.sn || g_lnk.lost || g_lnk.loop > 120)
+        wlog("link: 10 s with %u sound gap(s) over 120 ms (longest %ld ms), %u sound packet(s) lost, %u video gap(s) over 250 ms (longest %ld ms); this program busy for at most %ld ms\n",
+             g_lnk.sn, g_lnk.smax, g_lnk.lost, g_lnk.vn, g_lnk.vmax, g_lnk.loop);
+    g_lnk.sn = g_lnk.vn = g_lnk.lost = 0; g_lnk.smax = g_lnk.vmax = g_lnk.loop = 0; g_lnk.t0 = now;
+}
+
 static void aux_readable(int i)
 {
     /* the timing socket (stype 0, UDP) answers the phone's NTP requests from here and
@@ -1565,7 +1622,7 @@ static void aux_readable(int i)
         if (g_aux[i].stype == 130) tun_attach(slot);
         if (g_aux[i].stype == 110) {
             set_state(g_aux[i].conn, "STREAMING", "screen stream connected");
-            if (g_media) { g_media_owner_conn = g_aux[i].conn; content_reset(); }
+            if (g_media) { g_media_owner_conn = g_aux[i].conn; content_reset(); resume_reset(&g_resume); g_lnk.snd = g_lnk.vid = 0; g_lnk.have = 0; }
             scr_attach(slot);
         }
         return;
@@ -1589,6 +1646,7 @@ static void aux_readable(int i)
     }
     if (i == g_scr.aux) {                                /* D-068: the 128-byte-header screen stream */
         if (g_aux[i].logged < 1) { g_aux[i].logged++; wlog("aux screen-data(110) chunk 1: %d bytes\n", n); whex("    ", buf, n, 32); }
+        link_mark(1, 0, now);
         scr_input(buf, (u32)n, now);
         return;
     }
@@ -1609,6 +1667,7 @@ static void aux_readable(int i)
             return;
         }
         k->ok++;
+        if (g_aux[i].stype == 102) link_mark(0, (pt[2] << 8) | pt[3], now);
         if (k->ok <= 3)
             wlog("aux %s(%d) DECRYPTED pkt %u: RTP v%u pt=%u rtpseq=%u ts=%u ssrc=%08x, %d bytes %s\n",
                  g_aux[i].purpose, g_aux[i].stype, k->ok, pt[0] >> 6, pt[1] & 0x7f, (pt[2] << 8) | pt[3],
@@ -1966,12 +2025,21 @@ static void media_drain(long now)
             wlog("media: owner connection gone - tearing the outputs down\n");
         media_teardown();
         content_reset();
+        g_dec_busy = 0;
         g_media_owner_conn = -1;
         aud_slot_reset(0, 0); aud_slot_reset(1, 0);
         return;
     }
     sess_state *ss = &g_slot[g_media_owner_conn].c.ss;
     content_au au;
+    u32 lost = content_screen_dropped() + g_scr.p.auth_fail + g_scr.p.resync + g_scr.p.skipped;
+    if (lost > g_lost_seen && media_screen_active()) {
+        vrec_loss(&g_vr, now, 1);
+        if (g_vr.losses <= 20 || (g_vr.losses % 50) == 0)
+            wlog("media: frame lost before the decoder (%u dropped, %u not opened, %u too large) - asking for a key frame (loss %u)\n",
+                 content_screen_dropped(), g_scr.p.auth_fail, g_scr.p.skipped, g_vr.losses);
+    }
+    g_lost_seen = lost;
     while (content_screen_next(&au)) {
         if (au.is_config) {
             /* D-068: an avcC record = decoder setup, never a frame. The first one starts the decoder below with it;
@@ -2002,14 +2070,20 @@ static void media_drain(long now)
                 wlog("media: decoder start failed - next attempt in 3 s (frames are dropped meanwhile)\n");
                 continue;
             }
-            if (!au.is_config && !media_frame_is_idr(au.data, au.len, ss->avcc_len ? (ss->avcc[4] & 3) + 1u : 4u))
-                request_keyframe("decoder started on a non-key frame");
+            g_vr.wait = 0; g_dec_busy = 0;
+            if (!media_frame_is_idr(au.data, au.len, (ss->avcc[4] & 3) + 1u)) vrec_loss(&g_vr, now, 0);   /* no key frame first */
+        }
+        if (g_vr.wait) {
+            int key = media_frame_is_idr(au.data, au.len, (ss->avcc[4] & 3) + 1u);
+            if (key) wlog("media: picture whole again after %ld ms (%u key frame request(s), %u frame(s) left out so far)\n", now - g_vr.since, g_vr.asks, g_vr.skipped);
+            if (!vrec_gate(&g_vr, key, now)) continue;
         }
         s64 delay = 0;
-        if (!au.is_config) {                            /* D-073 pacing: due time on our clock, bounded */
+        {                                               /* D-073 pacing: due time on our clock, bounded */
             int ok;
             s64 d = timing_phone_ntp_delay_us(au.ts_us, timing_local_ntp_now(), &ok);
             if (ok) d += (s64)(ss->scr_latency_ms < PACE_LAT_MAX_MS ? ss->scr_latency_ms : PACE_LAT_MAX_MS) * 1000;   /* D-078 */
+            if (g_dec_busy) { if (ok && d > 0 && d <= 500000 && g_pace) delay = d; goto feed; }     /* counted the first time */
             if (!g_pst.t0) g_pst.t0 = now;
             g_pst.n++;
             if (!ok) g_pst.unmapped++;
@@ -2025,14 +2099,29 @@ static void media_drain(long now)
                 g_pst.t0 = now;
             }
         }
-        if (media_screen_frame_at(au.data, au.len, delay) == 0) g_media_err_streak = 0;
-        else if (++g_media_err_streak >= 10) {
-            wlog("media: 10 consecutive decode failures - tearing the screen down (framing?)\n");
+    feed:;
+        int fr = media_screen_frame_at(au.data, au.len, delay);
+        if (fr == 0) { g_media_err_streak = 0; g_dec_busy = 0; continue; }
+        long t = now_ms();
+        if (fr == MEDIA_BUSY && media_screen_active() && (!g_dec_busy || (t - g_dec_busy < DEC_BUSY_MS && t >= g_dec_busy))) {
+            if (!g_dec_busy) g_dec_busy = t ? t : 1;
+            content_screen_unget();                     /* the same frame again on the next round; sound and touch go on */
+            break;
+        }
+        g_media_err_streak += g_dec_busy ? 4 : 1;       /* half a second of refusals weighs more than one bad frame */
+        g_dec_busy = 0;
+        vrec_loss(&g_vr, now, 1);
+        if (g_vr.losses <= 20 || (g_vr.losses % 50) == 0)
+            wlog("media: frame lost (%s, %u bytes, %u waiting) - asking for a key frame (loss %u)\n",
+                 fr == MEDIA_BUSY ? "decoder busy" : "decoder error", au.len, content_screen_waiting(), g_vr.losses);
+        if (g_media_err_streak >= 10) {
+            wlog("media: decode failures in a row - tearing the screen down (framing?)\n");
             media_screen_stop();
             g_media_err_streak = 0;
             break;
         }
     }
+    if (media_screen_active() && vrec_ask(&g_vr, now)) request_keyframe(g_vr.hold ? "a frame was lost" : "the picture is not whole");
     for (int sl = 0; sl < 2; sl++) {
         while (g_as[sl].stype >= 0 && content_audio_next_ch(sl, &au)) {
             if (!media_audio_active(sl)) {
@@ -2081,8 +2170,8 @@ static void video_rate(long now)
     long dt = now - last;
     if (dt < 1000) return;
     u32 b = g_aux[slot].bytes, fr = g_scr.p.frames, dec = media_frames_decoded(), drop = content_screen_dropped();
-    wlog("video: %ld kbit/s, rx %u AU, decoded %u, max AU %u B, queue %u, dropped +%u\n",
-         (long)((u64)(b - b0) * 8u / (u64)dt), fr - fr0, dec - dec0, media_screen_au_max(1), content_screen_aus(), drop - drop0);
+    wlog("video: %ld kbit/s, rx %u AU, decoded %u, max AU %u B, queue %u, dropped +%u, losses %u\n",
+         (long)((u64)(b - b0) * 8u / (u64)dt), fr - fr0, dec - dec0, media_screen_au_max(1), content_screen_waiting(), drop - drop0, g_vr.losses);
     last = now; b0 = b; fr0 = fr; dec0 = dec; drop0 = drop;
 }
 
@@ -2377,7 +2466,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < MAX_CONN; i++)
             if (g_slot[i].fd >= 0) { FD_SET(g_slot[i].fd, &rf); if (g_slot[i].fd > maxfd) maxfd = g_slot[i].fd; }
         for (int i = 0; i < MAX_AUX; i++)
-            if (g_aux[i].fd >= 0) { FD_SET(g_aux[i].fd, &rf); if (g_aux[i].fd > maxfd) maxfd = g_aux[i].fd; }
+            if (g_aux[i].fd >= 0 && !(i == g_scr.aux && content_screen_full())) { FD_SET(g_aux[i].fd, &rf); if (g_aux[i].fd > maxfd) maxfd = g_aux[i].fd; }
         /* the engine is accepted only while a session's event channel can carry its bytes; it waits in the backlog */
         iap_srv_sync();
         int iap_accept_ok = g_iap_srv >= 0 && g_iap_cl < 0;
@@ -2387,6 +2476,7 @@ int main(int argc, char **argv)
         int mfds[4], nm = (advertise || ctrlint) ? mdns_fds(mfds, 4) : 0;
         for (int i = 0; i < nm; i++) { FD_SET(mfds[i], &rf); if (mfds[i] > maxfd) maxfd = mfds[i]; }
         wtimeval tv; tv.tv_sec = 1; tv.tv_usec = 0;
+        if ((g_dec_busy && media_screen_active()) || content_screen_full()) { tv.tv_sec = 0; tv.tv_usec = 5000; }     /* video waits for the decoder */
         int sr = select(maxfd + 1, &rf, 0, 0, &tv);
         long now = now_ms();
         if (sr > 0) for (int i = 0; i < nm; i++) if (FD_ISSET(mfds[i], &rf)) mdns_process(mfds[i]);
@@ -2470,6 +2560,9 @@ int main(int argc, char **argv)
         }
         status_heartbeat(now);
         media_drain(now);
+        resume_poll(now);
+        link_report(now);
+        { long t = now_ms() - now; if (t > g_lnk.loop) g_lnk.loop = t; }
     }
     return 0;
 }

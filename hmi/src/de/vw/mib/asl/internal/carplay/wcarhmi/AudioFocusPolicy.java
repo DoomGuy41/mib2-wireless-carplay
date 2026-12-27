@@ -98,6 +98,14 @@ public final class AudioFocusPolicy {
     private boolean owned;
     private boolean granted;
     private boolean unlocked;
+    // The car needs a moment to leave its Bluetooth source for CarPlay: a source that shows up right after the grant is part of
+    // that change, not the user's choice. Taken for one, the phone was told to pause a second after the music had begun
+    // (27/12/2026). In this time the route is asked for again instead, at most SETTLE_TRIES times.
+    static final long SETTLE_MS = 8000L;
+    static final int SETTLE_TRIES = 2;
+    private long grantedAt = -1L;
+    private int regrabs;
+    private boolean fresh = true;     // the music has just begun; not after the user really picked another source
     private boolean suppressed;      // the user (or a stock flow) took the source away while we played
     private long requestedAt = -1L;
     private long retryAt = -1L;
@@ -141,6 +149,12 @@ public final class AudioFocusPolicy {
             boolean grantedNow = s.status162 == 3 && s.activeEnt;
             if (grantedNow && !this.granted) {
                 this.granted = true;
+                if (this.regrabs == 0) {
+                    this.grantedAt = now;     // the first grant counts: asking again does not prolong the time
+                }
+            }
+            if (grantedNow && this.regrabs > 0 && now - this.grantedAt > SETTLE_MS) {
+                this.regrabs = 0;
             }
             if (desire == RELEASE) {
                 if (s.status162 == 1 || s.status162 == 2) {
@@ -160,8 +174,16 @@ public final class AudioFocusPolicy {
                 return A_FORGET;
             }
             if (this.granted && !s.activeEnt && s.status162 != 1 && s.status162 != 2) {
+                if (this.fresh && this.regrabs < SETTLE_TRIES && now >= this.grantedAt && now - this.grantedAt <= SETTLE_MS) {
+                    this.clear();
+                    this.regrabs++;
+                    this.why = "another source for a moment, " + (now - this.grantedAt) + " ms after the grant - asking again (" + this.regrabs + ")";
+                    return A_FORGET;
+                }
                 // granted earlier, now another source is active: the user picked radio/media - respect it
                 this.clear();
+                this.regrabs = 0;
+                this.fresh = false;
                 this.suppressed = true;
                 this.takes++;
                 this.taken = true;
@@ -185,6 +207,8 @@ public final class AudioFocusPolicy {
         }
         if (desire == RELEASE) {
             this.suppressed = false;   // audio ended: the next play may request again
+            this.regrabs = 0;
+            this.fresh = true;
             this.taken = false;
             this.carOwned = false;
             this.retook = false;

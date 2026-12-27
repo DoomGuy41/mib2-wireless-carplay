@@ -58,6 +58,10 @@ int  content_screen_avcc_frame(const u8 *au, u32 len, u64 ts_us);
 /* drain: 1 = out filled, 0 = nothing queued */
 int  content_screen_next(content_au *out);
 int  content_audio_next(content_au *out);
+void content_screen_unget(void);         /* put the frame just taken back at the front (before anything new is fed) */
+#define CONTENT_BACKLOG_MAX (1024 * 1024)
+int  content_screen_full(void);          /* 1 = do not read more video from the network now */
+u32  content_screen_waiting(void);
 /* raw-Annex-B mode can only prove an AU complete when the next frame begins; flush
  * emits the pending AU (when it holds a VCL NAL). The daemon calls this on stream
  * teardown so the last frame is not lost. */

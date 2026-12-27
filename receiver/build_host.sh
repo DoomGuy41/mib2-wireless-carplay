@@ -35,12 +35,12 @@ one_test() {
   t=$1
   [ -f "test/$t.c" ] || return 0
   extra=""
-  case "$t" in mock_handshake|test_session) extra="$SESS";; test_bplist) extra="src/bplist.c src/session.c src/cpstream.c src/timing.c src/plat.c";; test_timing) extra="src/timing.c src/plat.c";; test_content|test_cpstream) extra="src/content.c src/cpstream.c src/timing.c src/plat.c";; test_carplay_input) extra="src/carplay_input.c src/plat.c";; test_carplay_hid) extra="src/bplist.c src/plat.c";; test_media) extra="src/media.c src/plat.c";; test_aac|test_opus|test_opusenc) extra="src/cpstream.c src/timing.c src/plat.c $HELIX -lm";; esac
+  case "$t" in mock_handshake|test_session) extra="$SESS";; test_bplist) extra="src/bplist.c src/session.c src/cpstream.c src/timing.c src/plat.c";; test_timing) extra="src/timing.c src/plat.c";; test_content|test_cpstream|test_vrecover) extra="src/content.c src/cpstream.c src/timing.c src/plat.c";; test_carplay_input) extra="src/carplay_input.c src/plat.c";; test_carplay_hid) extra="src/bplist.c src/plat.c";; test_media) extra="src/media.c src/plat.c";; test_aac|test_opus|test_opusenc) extra="src/cpstream.c src/timing.c src/plat.c $HELIX -lm";; esac
   $CC -DWCAR_HOST $INC -o "$out/$t" "test/$t.c" $extra $LIB
   echo "--- $t"; "$out/$t"
 }
 mkdir -p "$out/logs"; n=0; pids=""
-TESTS="selftest_ed25519 test_chacha20poly1305 selftest_srp test_pairing_golden mock_handshake test_bplist test_session test_timing test_content test_cpstream test_carplay_input test_carplay_hid test_aac test_opus test_opusenc test_media"
+TESTS="selftest_ed25519 test_chacha20poly1305 selftest_srp test_pairing_golden mock_handshake test_bplist test_session test_timing test_content test_cpstream test_carplay_input test_carplay_hid test_aac test_opus test_opusenc test_media test_vrecover"
 for t in $TESTS; do
   ( one_test "$t" ) > "$out/logs/$t.log" 2>&1 & pids="$pids $!"; n=$((n+1))
   [ $((n % 6)) = 0 ] && { for p in $pids; do wait "$p" || bad=1; done; pids=""; }

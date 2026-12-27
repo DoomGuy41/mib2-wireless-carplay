@@ -266,7 +266,8 @@ int media_screen_frame(const u8 *au, u32 len, u64 ts_us)
     if (r == 0 && mlog && (frames_decoded % 300) == 0) mlog("media: %u screen frames decoded\n", frames_decoded);
     else if (mlog && (frames_decoded < 8 || (frames_decoded % 100) == 0))
         mlog("media: ScreenStreamProcessData(%u bytes) -> %d\n", len, r);
-    return r == 0 ? 0 : -1;
+    /* -7000: NvSSVideoDecode refused the frame, after three more tries of its own when it was a time-out (0x80788..0x80770) */
+    return r == 0 ? 0 : r == -7000 ? MEDIA_BUSY : -1;
 }
 
 void media_screen_stop(void)
@@ -381,7 +382,7 @@ int media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 chan
         a->input = 1;
         if (mlog) mlog("media: audio slot %d: capture enabled (input=1 -> %d) for the phone's microphone uplink\n", slot, ir);
     }
-    cushion_init(&a->cu, rate, channels, input ? 60 : slot ? 80 : 150);   /* ms; a call must not lag */
+    cushion_init(&a->cu, rate, channels, input ? 60 : slot ? 80 : stype == 102 ? 350 : 150);   /* ms; a call must not lag, music may start a moment later */
     pthread_mutex_lock(&a->mu); a->head = a->count = 0; a->mic_head = a->mic_count = 0; pthread_mutex_unlock(&a->mu);
     r = f_ASCheckPrepare(a->aud);
     if (mlog) mlog("media: audio slot %d: AudioStreamPrepare -> %d (stream %u, %s, %u Hz x%u; ACK callback answers itself)\n",
@@ -453,11 +454,37 @@ int media_init(void (*log)(const char *, ...)) { mlog = log; inited = 1; if (mlo
 int media_available(void) { return 0; }
 void media_set_guard(const char *path) { (void)path; }
 int  media_wired_busy(void) { return 0; }
-int  media_screen_start(const media_geom *g, const u8 *avcc, u32 avcclen) { (void)g; (void)avcc; (void)avcclen; return -1; }
-int  media_screen_frame(const u8 *au, u32 len, u64 ts) { (void)au; (void)len; (void)ts; return -1; }
-int  media_screen_frame_at(const u8 *au, u32 len, s64 d) { (void)au; (void)len; (void)d; return -1; }
-void media_screen_stop(void) {}
-int  media_screen_active(void) { return 0; }
+/* host: WCAR_HOST_FAKE_VIDEO=file makes the decoder "start" and writes the number each accepted frame carries (the last 4
+ * bytes) to the file, one per line. Like the real one it refuses now and then: three calls in a row every 50 frames; with
+ * WCAR_HOST_FAKE_STUCK=n it refuses frame n for good. */
+static int fake_scr;
+static FILE *fake_out;
+int  media_screen_start(const media_geom *g, const u8 *avcc, u32 avcclen)
+{
+    (void)g; (void)avcc; (void)avcclen;
+    const char *e = getenv("WCAR_HOST_FAKE_VIDEO");
+    if (!e || !e[0]) return -1;
+    if (!fake_out) fake_out = fopen(e, "w");
+    fake_scr = 1;
+    return 0;
+}
+int  media_screen_frame(const u8 *au, u32 len, u64 ts)
+{
+    static unsigned refused, last = ~0u;
+    (void)ts;
+    if (!fake_scr || len < 4) return -1;
+    unsigned n = ((unsigned)au[len - 4] << 24) | ((unsigned)au[len - 3] << 16) | ((unsigned)au[len - 2] << 8) | au[len - 1];
+    const char *st = getenv("WCAR_HOST_FAKE_STUCK");
+    if (n != last) { last = n; refused = 0; }
+    if (st && (unsigned)atoi(st) == n) return MEDIA_BUSY;
+    if (n % 50 == 49 && refused < 3) { refused++; return MEDIA_BUSY; }
+    if (fake_out) { fprintf(fake_out, "%u\n", n); fflush(fake_out); }
+    frames_decoded++;
+    return 0;
+}
+int  media_screen_frame_at(const u8 *au, u32 len, s64 d) { (void)d; return media_screen_frame(au, len, 0); }
+void media_screen_stop(void) { fake_scr = 0; }
+int  media_screen_active(void) { return fake_scr; }
 /* host: WCAR_HOST_FAKE_AUDIO=1 makes the audio outputs "start" (PCM is counted) and the capture deliver a 20 ms
  * block of a known pattern per call, so the loopback can check the microphone uplink end to end */
 static int fake_on[2], fake_in[2];
