@@ -166,6 +166,20 @@ public class AudioFocusTest {
         // ---- alt + non-media main types (AudioChannelPolicy)
         s = StatusV2.parse("proto=2\nsrc=air\nrun=R\nseq=1\nhb=3\nstage=8\nerr=\naudio=0\natype=-\nalt=1\nalttype=default\nversion=2.14\n");
         check(s != null && s.alt && "default".equals(s.alttype) && !s.audio, "alt=1 alttype=default parsed");
+        // ---- spoken directions: 154 from the start of the session to its end
+        VoicePolicy v = new VoicePolicy();
+        check(v.step(false, false, 0, t) == VoicePolicy.NONE, "voice: nothing without a session");
+        check(v.step(true, false, 0, t + 1000) == VoicePolicy.SET, "voice: opened when the session starts, before any prompt");
+        check(v.step(true, false, 2, t + 2000) == VoicePolicy.NONE && v.step(true, false, 3, t + 3000) == VoicePolicy.NONE
+                && v.step(true, false, 3, t + 90000) == VoicePolicy.NONE, "voice: once");
+        check(v.step(true, false, 0, t + 91000) == VoicePolicy.SET, "voice: closed by the car -> asked for again");
+        check(v.step(true, false, 0, t + 92000) == VoicePolicy.NONE && v.step(true, false, 0, t + 96000) == VoicePolicy.SET, "voice: refused -> again after 5 s");
+        check(v.step(true, false, 3, t + 97000) == VoicePolicy.NONE && v.step(false, false, 3, t + 99000) == VoicePolicy.NONE, "voice: session away for a moment");
+        check(v.step(false, false, 3, t + 101000) == VoicePolicy.RELEASE && v.step(false, false, 0, t + 102000) == VoicePolicy.NONE, "voice: released with the session");
+        v.step(true, false, 0, t + 110000);
+        check(v.step(true, true, 3, t + 111000) == VoicePolicy.NONE && v.step(false, true, 3, t + 130000) == VoicePolicy.NONE
+                && v.step(false, false, 3, t + 131000) == VoicePolicy.NONE, "voice: cable session owns it - never released by us");
+
         AudioChannelPolicy alt = new AudioChannelPolicy("ALT", new int[]{155}, true, 500L);
         check(alt.step(false, true, false, false, t) == AudioChannelPolicy.NONE, "alt: disabled -> nothing (inert)");
         check(alt.step(true, true, false, true, t) == AudioChannelPolicy.NONE, "alt: stock channel busy -> not ours to set");

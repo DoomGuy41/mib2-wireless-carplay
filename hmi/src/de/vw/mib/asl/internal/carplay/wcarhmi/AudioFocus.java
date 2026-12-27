@@ -28,6 +28,7 @@ import org.dsi.ifc.carplay.TelephonyState;
  *     granted  : audiohandling.changeVolumeLock(false)
  *     give back: audiohandling.changeVolumeLock(true); ev 1400025 ACTIVATE_CONTEXT {previous context} from the CarPlay target
  *   ALT (alt=1, nav prompts)          : audiohandling.setAudioConnection(155, true) / releaseAudioConnection(155, true)
+ *   VOICE (the whole session)         : audiohandling.setAudioConnection(154, false) / releaseAudioConnection(154, false), see VoicePolicy
  *   ALERT (atype alert)               : audiohandling.setAudioConnection(ringtone, false) / releaseAudioConnection(ringtone, false)
  *                                       (none when the ringtone connection is 151 or unknown)
  *   TEL (atype telephony) 151+163, SPEECH (atype speechRecognition) 152+153: own ev 4000002 / 4000004 (see AudioChannelPolicy)
@@ -69,6 +70,7 @@ final class AudioFocus extends AbstractTarget {
     private final HsmTarget target;
     private final AudioFocusPolicy media = new AudioFocusPolicy();
     private AudioChannelPolicy alt, alert, tel, speech;
+    private final VoicePolicy voice = new VoicePolicy();
     private String lastView = "";
     private boolean linked;
     private String lastFail = "";
@@ -121,8 +123,8 @@ final class AudioFocus extends AbstractTarget {
         }
         if (instance == null) {
             boolean commWanted = commEnabled && comm != null && comm.live || WcarTel.calls().length > 0;
-            if (!(enabled && (audio || altOn)) && !commWanted) {
-                return;   // inert: nothing registered until PCM plays (or, D-090, the phone's network arrives) in a session
+            if (!enabled && !commWanted) {
+                return;   // inert: nothing registered before a session is up (stock opens the voice connection right then)
             }
             Object t = hsm;
             if (t == null) {
@@ -214,7 +216,8 @@ final class AudioFocus extends AbstractTarget {
         s.status162 = p.getCurrentSoundStatus(162);
         s.activeEnt = p.isActiveEntertainment();
         s.prevContext = p.getLastEntertainmentContextForAutoplay();
-        String view = "connected=" + (s.connected ? 1 : 0) + " st162=" + s.status162 + " st155=" + p.getCurrentSoundStatus(155)
+        String view = "connected=" + (s.connected ? 1 : 0) + " st162=" + s.status162 + " st154=" + p.getCurrentSoundStatus(VoicePolicy.CHANNEL)
+                + " st155=" + p.getCurrentSoundStatus(155)
                 + " st151=" + p.getCurrentSoundStatus(151) + " st163=" + p.getCurrentSoundStatus(163)
                 + " st152=" + p.getCurrentSoundStatus(152) + " st153=" + p.getCurrentSoundStatus(153)
                 + " ring=" + ring + (ring > 0 ? "/" + p.getCurrentSoundStatus(ring) : "")
@@ -225,6 +228,15 @@ final class AudioFocus extends AbstractTarget {
         if (!view.equals(this.lastView)) {
             say("audio: stock " + view);
             this.lastView = view;
+        }
+        // ---- the spoken directions' way to the speakers: before anything that may go wrong below
+        int vo = this.voice.step(in.enabled, s.connected, p.getCurrentSoundStatus(VoicePolicy.CHANNEL), now);
+        if (vo == VoicePolicy.SET) {
+            say("audio: VOICE connection " + VoicePolicy.CHANNEL + " requested (try " + this.voice.tries() + ")");
+            a.setAudioConnection(VoicePolicy.CHANNEL, false);      // ASLHandler, CONNECTION_ESTABLISHED_CARPLAY
+        } else if (vo == VoicePolicy.RELEASE) {
+            say("audio: VOICE connection " + VoicePolicy.CHANNEL + " released");
+            a.releaseAudioConnection(VoicePolicy.CHANNEL, false);  // CarPlayAudiohandling.releaseAllConnections
         }
         // ---- main media: channel 162 through the entertainment manager
         int act = this.media.decide(in.mediaDesire, in.maud, s, now);
