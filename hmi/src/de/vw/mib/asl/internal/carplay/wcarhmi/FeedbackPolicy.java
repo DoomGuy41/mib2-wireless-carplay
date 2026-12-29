@@ -508,6 +508,11 @@ public final class FeedbackPolicy {
         this.canvasShown = shown;
     }
 
+    /** D-128: our canvas was off the screen between two polls, so a "shown" is a real one again */
+    public void canvasWasGone() {
+        this.leftAwait = false;
+    }
+
     /** D-074: bridge, every poll: our App-Connect row index (-1 = not shown) */
     public void setOurRow(int row) {
         this.ourRow = row;

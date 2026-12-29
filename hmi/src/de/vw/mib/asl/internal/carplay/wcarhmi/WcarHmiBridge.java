@@ -245,6 +245,8 @@ public final class WcarHmiBridge implements Runnable {
         private boolean lastAlt;
         private long lastTap = -1L;
         private int lastEntries;
+        private final CanvasWatch watch = new CanvasWatch();
+        private boolean watching;                    // D-128: session with a picture, canvas option on
         private String lastListErr = "";
         private long lastMarkerCheck = -1000000L;
         private StatusV2 lastArm, lastBt, lastAir;   // null = absent last poll (or never complete)
@@ -278,7 +280,12 @@ public final class WcarHmiBridge implements Runnable {
             KeyCapture.register(logger);             // Route-B: hard-key capture + App-Connect canvas re-entry (non-consuming, canvas-gated)
             while (true) {
                 try {
-                    Thread.sleep(POLL_MS);
+                    for (int i = 0; i < 5; i++) {    // D-128: one poll = five looks at the CarPlay layer
+                        Thread.sleep(POLL_MS / 5L);
+                        if (this.watching && this.watch.step(probe.look(), System.currentTimeMillis())) {
+                            this.askPicture("return=" + this.watch.returns);
+                        }
+                    }
                     writeLog(null);                  // D-112: the HMI threads' lines
                     long now = System.currentTimeMillis();
                     if (now - this.lastMarkerCheck >= MARKER_RECHECK_MS || now < this.lastMarkerCheck) {
@@ -523,15 +530,22 @@ public final class WcarHmiBridge implements Runnable {
                         dryRun.setSmiContext(stock.smiContextActive());
                     }
                     policy.setCanvasShown(PROBE_ENABLED && !this.noprobe ? probe.canvasShown() : -1);
+                    if (this.watch.takeGone()) {
+                        policy.canvasWasGone();
+                    }
+                    boolean watchNow = PROBE_ENABLED && !this.noprobe && this.on && this.canvas
+                            && v.stage >= StatusV2.CONNECTED && v.media;
+                    if (!watchNow) {
+                        this.watch.reset();
+                    }
+                    this.watching = watchNow;
                     policy.setOurRow(AppConnectList.shownIndex);
                     policy.step(v, gateIdle, m, now);
                     if (policy.canvasEntries() != this.lastEntries) {
                         // D-075: the phone only sends a frame when its picture changes - a static screen stayed black
                         // for 10-20 s after re-entry (trial 29); wcard_v2 consumes this file and sends forceKeyFrame
                         this.lastEntries = policy.canvasEntries();
-                        if (!AslFeedbackSink.writeAtomically(KF_REQ, "entry=" + this.lastEntries + "\n")) {
-                            log("keyframe request: write failed");
-                        }
+                        this.askPicture("entry=" + this.lastEntries);
                     }
                     if (PROBE_ENABLED && !this.noprobe) {
                         // D-072: read-only display-context probe (context ids, displayable 59, CarPlay canvas/dim state),
@@ -611,6 +625,12 @@ public final class WcarHmiBridge implements Runnable {
                         return;
                     }
                 }
+            }
+        }
+
+        private void askPicture(String why) {
+            if (!AslFeedbackSink.writeAtomically(KF_REQ, why + "\n")) {
+                log("keyframe request: write failed");
             }
         }
 
