@@ -171,12 +171,10 @@ log "config check ok (credentials present, not printed)"
 
 # gate 1: crypto + pairing + session self-tests on THIS unit, bounded and watched
 log "self-test gate (max ${SELFTEST_MAX}s) ..."
-if [ "${W2_PERM:-0}" = 1 ]; then echo 'ARM_SELFTEST ALL PASS (at install time)' > "$W2/selftest.out" &
-else "$W2/wcar_selftest" > "$W2/selftest.out" 2>&1 & fi
-SP=$!
-t=0
-while kill -0 "$SP" 2>/dev/null; do
-  [ "${W2_PERM:-0}" = 1 ] && { sleep 1; continue; }
+SP=""; t=0
+if [ "${W2_PERM:-0}" = 1 ]; then echo 'ARM_SELFTEST ALL PASS (at install time)' > "$W2/selftest.out"
+else "$W2/wcar_selftest" > "$W2/selftest.out" 2>&1 & SP=$!; fi
+while [ -n "$SP" ] && kill -0 "$SP" 2>/dev/null; do
   sleep 5; t=$((t+5))
   if [ "$t" -ge "$SELFTEST_MAX" ]; then
     slay -f "$SP" 2>/dev/null; kill -9 "$SP" 2>/dev/null
@@ -404,7 +402,7 @@ if [ "${W2_BTIAP:-0}" = 1 ]; then
     [ "$BTIAP_EARLY" = 1 ] || : > "$BTIAP_LOG" 2>/dev/null
     if [ "$BTIAP_EARLY" = 1 ]; then
       BTIAP_OVERLAY=dir; BTIAP_ARMED=1
-      log "btiap: preload ACTIVE since Bluetooth's first start - no restart needed"
+      log "+$((${WCAR_T0:-0} + ${SECONDS:-0})) btiap: preload ACTIVE since Bluetooth's first start - no restart needed"
       if [ -z "$BTMAC" ] && [ "${W2_BT:-1}" = 1 ]; then bt_from_btstack
       elif [ -n "$BTMAC" ]; then bt_crosscheck; fi
     elif [ -d "$BTIAP_DIR_LINK" ]; then
@@ -1039,7 +1037,7 @@ if [ "${W2_IAP2BTD:-0}" = 1 ]; then
       "$W2/iap2btd" --config "$RUNCFG" --bridge "$SHMEM/wcar_iap2_bt" --log "$W2/iap2btd.log" --btmac "$BTMAC" --status "$BTFILE" --run "$RUN" $STARTARG $MFILOCK &
     fi
     echo $! > "$W2/iap2btd.pid"
-    log "iap2btd started (pid $(cat "$W2/iap2btd.pid"), status $BTFILE, run $RUN); mm-ipod guard pre-seeded CLOSED at $SHMEM/wcar_mmipod"
+    log "+$((${WCAR_T0:-0} + ${SECONDS:-0})) iap2btd started (pid $(cat "$W2/iap2btd.pid"), status $BTFILE, run $RUN); mm-ipod guard pre-seeded CLOSED at $SHMEM/wcar_mmipod"
   else
     log "iap2btd: skipped (bridge not armed or binary not staged)"
   fi
@@ -1448,7 +1446,7 @@ session() {
   "$W2/wcard_v2" -p "${W2_PORT:-5100}" -s "$W2" -l "$W2/wcard_v2.log" -S "$STATUS" -R "$RUN" -n "${W2_NAME:-MIB2 K4525}" -W "$1" -H "$2" $FLAGS &
   DPID=$!
   echo "$DPID" > "$W2/wcard_v2.pid"
-  log "daemon started (pid $DPID, flags:$FLAGS, display $1x$2); staying up ${WINDOW}s"
+  log "+$((${WCAR_T0:-0} + ${SECONDS:-0})) daemon started (pid $DPID, flags:$FLAGS, display $1x$2); staying up ${WINDOW}s"
   start_publish
   t=0; CURINST=""; INSTTAG=""; SAW5702=""; DDEAD=0; LASTCH="$APCH"
   DRIFTN=0; LASTASSERT=0; LASTASSERT_N=0; BTPID=$(pids_of '[b]tstack')

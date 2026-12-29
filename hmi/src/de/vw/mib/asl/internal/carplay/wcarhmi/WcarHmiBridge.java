@@ -57,6 +57,9 @@ public final class WcarHmiBridge implements Runnable {
     static String[] NOCOMM = new String[]{"/fs/sda0/wcarhmi.nocomm", APP + "wcarhmi.nocomm"};   /* D-090: the phone's carrier is not handed to the cluster */
     static String[] NONIGHT = new String[]{"/fs/sda0/wcarhmi.nonight", APP + "wcarhmi.nonight"};   /* D-079: CarPlay does not follow day/night */
     static String[] NOGPS = new String[]{"/fs/sda0/wcarhmi.nogps", APP + "wcarhmi.nogps"};       /* D-079: the car's position is not sent */
+    static String[] NOWFIRST = new String[]{"/fs/sda0/wcarhmi.nowfirst", APP + "wcarhmi.nowfirst"};   /* D-129: a plugged-in phone starts wired CarPlay as stock */
+    static String[] KNOWN = new String[]{"/dev/shmem/wcar_phones.txt", "/mnt/app/wcar/state/wcar_phones.txt"};   /* a wireless phone is remembered */
+    static String[] STACKOFF = new String[]{"/mnt/app/wcar/off", "/fs/sda0/wcarperm.off", "/fs/sdb0/wcarperm.off"};
     static String[] NOCNAV = new String[]{"/fs/sda0/wcarhmi.nocnav", APP + "wcarhmi.nocnav"};   /* D-097: no phone directions on the cluster */
     static String[] NOTEL = new String[]{"/fs/sda0/wcarhmi.notel", APP + "wcarhmi.notel"};   /* D-097: the stock cluster phone screen (no recents, no dialling) */
     static boolean TEL_ENABLED = true;    /* D-097 calls/recents on the cluster; a LinkageError switches it off once */
@@ -252,14 +255,62 @@ public final class WcarHmiBridge implements Runnable {
         private StatusV2 lastArm, lastBt, lastAir;   // null = absent last poll (or never complete)
         private int errors;
         private SimScript2 script;
+        private boolean wfirst, known;               // D-129
+
+        /** D-129: the start delay, but two things do not wait for it: the cable rule (the USB side reports a phone that is
+         *  plugged in about 8 s after our start) and the "or wirelessly" wording. */
+        private void early(AslHmiSink.Log logger) throws InterruptedException {
+            long end = System.currentTimeMillis() + START_DELAY_MS;
+            boolean text = TEXT_ENABLED;
+            while (true) {
+                long left = end - System.currentTimeMillis();
+                if (left <= 0L || left > START_DELAY_MS) {
+                    return;
+                }
+                if (GATE_OVERRIDE == null && LIST_ENABLED) {
+                    boolean nowOn = anyExists(ON) && !anyExists(OFF);
+                    try {
+                        this.cableRule(nowOn, StatusV2.OFF, true);
+                        AppConnectTarget.tick(false, null, logger);     // no list row yet
+                    } catch (LinkageError e) {
+                        LIST_ENABLED = false;
+                        log("appconnect list: disabled (" + e + ")");
+                    } catch (Throwable t) {
+                        // not ready yet: the poll loop reports it when it stays
+                    }
+                    if (text) {
+                        try {
+                            AppConnectText.tick(nowOn && !anyExists(NOTEXT), logger);
+                        } catch (LinkageError e) {
+                            TEXT_ENABLED = text = false;
+                            log("appconnect text: disabled (" + e + ")");
+                        } catch (Throwable t) {
+                            text = false;                               // the poll loop tries again
+                        }
+                    }
+                }
+                Thread.sleep(left < 500L ? left : 500L);
+            }
+        }
+
+        private void cableRule(boolean nowOn, int stage, boolean look) {
+            if (look) {
+                this.wfirst = !anyExists(NOWFIRST);
+                this.known = anyExists(KNOWN) && !anyExists(STACKOFF);
+            }
+            WirelessFirst.enabled = nowOn && this.wfirst;
+            WirelessFirst.POLICY.step(WirelessFirst.enabled, this.known, stage, System.currentTimeMillis());
+        }
 
         public void run() {
+            final WcarHmiBridge.Logger logger = new WcarHmiBridge.Logger();
             try {
-                Thread.sleep(START_DELAY_MS);
+                AppConnectTarget.early = true;
+                this.early(logger);
+                AppConnectTarget.early = false;
             } catch (Throwable t) {
                 return;
             }
-            final WcarHmiBridge.Logger logger = new WcarHmiBridge.Logger();
             final StockGate stock = GATE_OVERRIDE == null ? new StockGate() : null;
             final Gate gate = stock != null ? (Gate) stock : GATE_OVERRIDE;
             FeedbackSink sink = SINK_OVERRIDE != null ? SINK_OVERRIDE : (FeedbackSink) new AslFeedbackSink(gate, logger);
@@ -491,6 +542,7 @@ public final class WcarHmiBridge implements Runnable {
                         // D-062: the remembered wireless phone as an App-Connect list row; a tap asks wcard_v2 to connect
                         try {
                             String phone = AppConnectList.phoneName(readSmall(PHONES));
+                            this.cableRule(this.on, v.stage, now == this.lastMarkerCheck);   // D-129
                             AppConnectTarget.tick(this.on && !this.nolist, phone, logger);
                             if (BTSPI_ENABLED && stock != null && !this.nobtspi && phone != null) {
                                 BtDsi.watch(phone, logger, now);   // D-085: read-only reconnect facts (bt-watch lines)

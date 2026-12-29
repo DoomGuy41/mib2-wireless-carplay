@@ -14,7 +14,8 @@ TICK="${WCAR_TICK:-20}"
 HMIOK="${WCAR_HMI_OK:-120}"
 LOGMAX=400000
 size() { set -- $(wc -c < "$1" 2>/dev/null); echo "${1:-0}"; }
-blog() { echo "$*" >> "$RUN/boot.log" 2>/dev/null; }
+# "+N": seconds since this script started (about 11 s after the unit did); the unit has no date command
+blog() { echo "+${SECONDS:-?} $*" >> "$RUN/boot.log" 2>/dev/null; }
 off() { [ -f "$R/off" ] && return 0; for s in $SDS; do [ -f "$s/wcarperm.off" ] && return 0; done; return 1; }
 hmi_up() { pidin arg 2>/dev/null | grep -q '[j]9'; }
 leave() { : > "$RUN/boot.pid"; exit "$1"; }
@@ -109,7 +110,7 @@ trim_logs() {   # the daemons append, so emptying a log is safe
 stack_on() { [ -n "$IPID" ] && kill -0 "$IPID" 2>/dev/null; }
 start_stack() {
   STARTS=$((STARTS+1)); T0=$T
-  W2_FOREGROUND=1 /bin/sh "$RUN/w2/install.sh" "$RUN/w2" > /dev/null 2>&1 &
+  WCAR_T0="${SECONDS:-0}" W2_FOREGROUND=1 /bin/sh "$RUN/w2/install.sh" "$RUN/w2" > /dev/null 2>&1 &
   IPID=$!; blog "t=${T}s start $STARTS (pid $IPID)"
 }
 stop_stack() {
@@ -126,7 +127,7 @@ copy_payload || { early_undo; leave 1; }
 w=0
 while [ "$w" -lt "${WCAR_WAIT:-150}" ]; do
   bt_up && ifconfig uap0 > /dev/null 2>&1 && break
-  sleep 2; w=$((w+2))
+  sleep 1; w=$((w+1))
 done
 if [ "$EARLY" = 1 ]; then
   bt_up || { blog "early: Bluetooth never started - module taken out again"; early_undo; }
