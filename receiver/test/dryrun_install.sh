@@ -669,7 +669,7 @@ case "\$1" in -n) sed -n "s/^\$2=//p" "\$f";; -w) k="\${2%%=*}"; grep -v "^\$k="
 XEOF
 chmod 755 "$X/bin/sysctl"
 sed -i.bak 's/^exec sleep 1000/sleep 4; exit 3/' "$X/w2/wcard_v2"; rm -f "$X/w2/wcar_selftest"
-( w=0; while [ ! -f "$X/wcard_args.txt" ] && [ $w -lt 60 ]; do sleep 1; w=$((w+1)); done; cp "$X/uap.json" "$X/uap_seen.json"; cp "$X/sysctl.db" "$X/sysctl_seen.db" ) &
+( w=0; while [ ! -f "$X/wcard_args.txt" ] && [ $w -lt 60 ]; do sleep 1; w=$((w+1)); done; cp "$X/uap.json" "$X/uap_seen.json"; sleep 2; cp "$X/sysctl.db" "$X/sysctl_seen.db" ) &
 run "$X" W2_5GHZ=0 W2_24TUNE=1 W2_PERM=1 W2_WINDOW=600 W2_SYSCTL="$X/bin/sysctl"
 XL="$X/w2/install.log"
 check "X: 20 MHz at 15 dBm on the stock channel"  "python3 -c \"import json;s=json.load(open('$X/uap_seen.json'));assert s['ch']==11 and s['txp']==15 and s['chmode']==0 and s['bss']=='started',s\""

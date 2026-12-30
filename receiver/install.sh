@@ -959,7 +959,7 @@ AUXPORTS="${W2_AUXPORTS:-47000,47031}"
 PFCTL="${W2_PFCTL:-}"
 if [ -z "$PFCTL" ]; then for c in /armle/sbin/pfctl /mnt/app/armle/sbin/pfctl; do [ -x "$c" ] && { PFCTL="$c"; break; }; done; fi
 [ -n "$PFCTL" ] || PFCTL=pfctl
-PF_ARMED=0
+PF_ARMED=0; BGPID=""
 pf_open() {
   AUXLO="${AUXPORTS%,*}"; AUXHI="${AUXPORTS#*,}"
   case "$AUXLO$AUXHI" in ''|*[!0-9]*) log "pf: W2_AUXPORTS='$AUXPORTS' is not lo,hi - pf left alone"; return 1;; esac
@@ -1029,13 +1029,6 @@ if [ "${W2_TCP:-1}" = 1 ]; then
   fi
 fi
 }
-# neither the firewall rules nor these values are needed before the phone is on the Wi-Fi, seconds later: in the permanent
-# install both are set next to the rest, and the Bluetooth engine starts at once
-if [ "${W2_PERM:-0}" = 1 ]; then
-  { [ "${W2_PF:-1}" = 1 ] && pf_open; tcp_tune; } > /dev/null 2>&1 &
-  BGPID=$!
-  if [ "${W2_PF:-1}" = 1 ]; then PF_ARMED=1; fi          # wcard_v2 -P only names the port range the rules open
-else tcp_tune; fi
 # iAP2 over Bluetooth, PIECE 2: the engine daemon over the bridge. Runs AFTER the hotspot
 # is configured (its config carries the AP channel the phone will be told to join) and
 # AFTER the /etc/mm/iap2.cfg overlay exists (the same armed file is passed via --config).
@@ -1088,6 +1081,14 @@ if [ "${W2_IAP2BTD:-0}" = 1 ]; then
 else
   log "iap2btd: disabled (W2_IAP2BTD not 1)"
 fi
+
+# neither the firewall rules nor these values are needed before the phone is on the Wi-Fi, seconds later: in the permanent
+# install both are set next to the rest, after the Bluetooth engine the phone is waiting for
+if [ "${W2_PERM:-0}" = 1 ]; then
+  { [ "${W2_PF:-1}" = 1 ] && pf_open; tcp_tune; } > /dev/null 2>&1 &
+  BGPID=$!
+  if [ "${W2_PF:-1}" = 1 ]; then PF_ARMED=1; fi          # wcard_v2 -P only names the port range the rules open
+else tcp_tune; fi
 
 # D-071: iAP2 inside the CarPlay session. The phone offers iAPChannel, opens the type-130 iAP DataStream and sends
 # disableBluetooth; like LIVI (livi_sock.rs run_tunnel) a second engine runs a FRESH iAP2 session over that tunnel.
@@ -1249,6 +1250,7 @@ start_publish() {
     [ -n "$idl" ] && break
     sleep 0.3; i4=$((i4+1)); [ "$i4" -ge 3 ] && { i4=0; i=$((i+1)); }
   done
+  [ -n "${BGPID:-}" ] && wait "$BGPID" 2>/dev/null      # the phone is invited once the firewall lets it in
   sdev=$(echo "$idl" | sed -n 's/.* deviceid=\([0-9A-Fa-f:]*\) .*/\1/p')
   spk=$(echo "$idl" | sed -n 's/.* pk=\([0-9a-f]*\)$/\1/p')
   ssv=$(echo "$idl" | sed -n 's/.* srcvers=\([^ ]*\) .*/\1/p')
