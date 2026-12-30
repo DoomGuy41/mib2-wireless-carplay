@@ -161,7 +161,7 @@ for f in wcard_v2 wcar_selftest pmlink iap2.cfg uninstall.sh; do
   [ "$f" = wcar_selftest ] && [ "${W2_PERM:-0}" = 1 ] && continue
   [ -f "$W2/$f" ] || { log "ABORT: $W2/$f missing (nothing changed)"; exit 1; }
 done
-chmod 755 "$W2/wcard_v2" "$W2/wcar_selftest" "$W2/pmlink" 2>/dev/null
+chmod 755 "$W2/wcard_v2" "$W2/wcar_selftest" "$W2/cablequiet" "$W2/pmlink" 2>/dev/null
 
 # the staged config must carry the owner's real values; never echo them
 if grep -q 'PASTE_' "$W2/iap2.cfg"; then log "ABORT: iap2.cfg still has PASTE_ placeholders (nothing changed)"; exit 1; fi
@@ -912,6 +912,13 @@ wired_nav() {
   else log "wirednav: the link is not visible - wired CarPlay stays stock"; "$W2/pmlink" del "$RGWLINK" >> "$LOG" 2>&1; fi
 }
 if [ "${W2_WIREDNAV:-1}" = 1 ]; then wired_nav; else log "wirednav: off (W2_WIREDNAV=0)"; fi
+
+# D-131: while the HMI holds a plugged-in phone back for wireless CarPlay ($SHMEM/wcar_cable.hold), the phone is taken out of
+# the USB audio mode the unit puts it in, so its sound stays with CarPlay (src/cablequiet.c). W2_CABLEQUIET=0 = off
+if [ "${W2_CABLEQUIET:-1}" = 1 ] && [ -x "$W2/cablequiet" ]; then
+  "$W2/cablequiet" -f "$SHMEM/wcar_cable.hold" -l "$W2/cablequiet.log" > /dev/null 2>&1 &
+  echo $! > "$W2/cablequiet.pid"; log "cable: charge-only helper started (pid $!)"
+fi
 
 # ---------------------------------------------------------------------------------------------------------------
 # pf firewall (2026-10-13, trial-5 BT chain review B3). The stock /etc/pf.conf (loaded at boot with `pfctl -ef`)

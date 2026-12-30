@@ -23,7 +23,7 @@ $LD -shared -soname libsocket.so.3 -o "$out/libsocket-realstub.so" "$out/libsock
 
 $CC -c "$here/src/crt0.S" -o "$out/crt0.o"
 objs=""
-for f in crypto/crypto_wcar crypto/bn3072 crypto/srp3072 pairing/tlv8 pairing/pairing src/rtsp src/session src/cpstream src/bplist src/mdns src/mfi src/timing src/content src/carplay_input src/carplay_hid src/media src/plat src/kat src/receiver src/aeabi; do
+for f in crypto/crypto_wcar crypto/bn3072 crypto/srp3072 pairing/tlv8 pairing/pairing src/rtsp src/session src/cpstream src/bplist src/mdns src/mfi src/timing src/content src/carplay_input src/carplay_hid src/media src/micres src/plat src/kat src/receiver src/aeabi; do
   o="$out/$(basename $f).o"
   $CC -DWCAR_FREESTANDING $INC -c "$here/$f.c" -o "$o"
   objs="$objs $o"
@@ -59,11 +59,15 @@ LINK="$LD --dynamic-linker /usr/lib/ldqnx.so.2 -e _start $out/crt0.o"
 $LINK -o "$here/bin/wcard_v2" "$out/wcard_v2.o" $objs "$LIBC" "$out/libsocket-realstub.so"
 $LINK -o "$here/bin/wcar_selftest" "$out/arm_selftest.o" $objs "$LIBC" "$out/libsocket-realstub.so"
 
+# D-131: the phone on the cable only charges while wireless goes first
+$CC $INC -c "$here/src/cablequiet.c" -o "$out/cablequiet.o"
+$LINK -o "$here/bin/cablequiet" "$out/cablequiet.o" "$out/plat.o" "$out/aeabi.o" "$LIBC" "$out/libsocket-realstub.so"
+
 echo "== built"
-for b in wcard_v2 wcar_selftest; do
+for b in wcard_v2 wcar_selftest cablequiet; do
   arm-none-eabi-readelf -h "$here/bin/$b" | grep -E "Machine|Type"
   arm-none-eabi-readelf -d "$here/bin/$b" | grep NEEDED
 done
 # alignment audit: no unaligned-capable halfword/word accesses were permitted by -mno-unaligned-access;
 # list every ldm/stm/ldrd/strd (these require word alignment) for review
-( cd "$here/bin" && shasum -a 256 wcard_v2 wcar_selftest )
+( cd "$here/bin" && shasum -a 256 wcard_v2 wcar_selftest cablequiet )

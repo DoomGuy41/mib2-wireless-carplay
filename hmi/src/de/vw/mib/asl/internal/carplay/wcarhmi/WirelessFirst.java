@@ -19,20 +19,27 @@ import org.dsi.ifc.smartphoneintegration.Device;
  * How: HsmTarget hands every list to its private static DSIHandler; this subclass takes that place. When the wireless
  * side has had its chance (WirelessFirstPolicy) the real list is handed on and stock connects as if just plugged in.
  * A cable session that already runs is never touched. Android phones pass unchanged.
- * All methods run on the App-Connect thread except the policy's step. Marker wcarhmi.nowfirst = as stock.
+ *
+ * D-131: the unit has put the phone into its USB audio mode by then (sound to the "Dock Connector", music paused). While
+ * HOLD exists, cablequiet takes it out of that mode; the file goes before the phone is handed to App-Connect.
+ * All methods run on the App-Connect thread except the policy's step and quiet(). Marker wcarhmi.nowfirst = as stock.
  */
 final class WirelessFirst extends DSIHandler {
     static final int APPLE = 2 | 4 | 16;                 // SmartPhoneIntegrationHelper.isAppleDevice
     static final WirelessFirstPolicy POLICY = new WirelessFirstPolicy();
     /** poller: the feature is switched on */
     static volatile boolean enabled;
+    static String HOLD = "/dev/shmem/wcar_cable.hold";
+    static final PlugResume RESUME = new PlugResume();
+    private static int flagged = -1;                     // the HOLD file: -1 unknown, 0 absent, 1 there
     private static WirelessFirst instance;
-    private static boolean broken;
+    private static volatile boolean broken;
 
     private final AslHmiSink.Log log;
     private Device[] real;                               // what the USB side reported last
     private Device[] given;                              // what App-Connect was given last
-    private boolean hold, busy;
+    private volatile boolean hold;
+    private boolean busy;
 
     WirelessFirst(HsmTarget t, AslHmiSink.Log log) {
         super(t);
@@ -68,7 +75,23 @@ final class WirelessFirst extends DSIHandler {
             instance.follow(System.currentTimeMillis());
         } catch (Throwable t) {
             broken = true;
+            quiet();
             log.log("cable: wireless-first off for this run (" + t + ")");
+        }
+    }
+
+    /** the HOLD file follows the decision: written by the poller, taken away at once by whoever ends the hold */
+    static synchronized void quiet() {
+        WirelessFirst w = instance;
+        int want = w != null && w.hold && enabled && !broken ? 1 : 0;
+        if (want == flagged) {
+            return;
+        }
+        if (want == 0) {
+            WcarHmiBridge.deleteQuietly(HOLD);
+            flagged = 0;
+        } else if (WcarHmiBridge.writeSmall(HOLD, "1\n")) {
+            flagged = 1;
         }
     }
 
@@ -137,6 +160,9 @@ final class WirelessFirst extends DSIHandler {
             return false;
         }
         this.hold = next;
+        if (!next) {
+            quiet();                                     // the USB side is stock again before App-Connect connects
+        }
         return true;
     }
 
@@ -176,12 +202,16 @@ final class WirelessFirst extends DSIHandler {
             }
             this.decide(now);
             if (plug) {
+                if (this.hold && POLICY.session()) {
+                    RESUME.plugged(now);
+                }
                 this.log.log("cable: iPhone plugged in - " + (this.hold ? "wireless " + (POLICY.session() ? "is on" : "goes first")
                         + ", it only charges" : "left to App-Connect"));
             }
         } catch (Throwable t) {
             broken = true;
             this.hold = false;
+            quiet();
             this.log.log("cable: wireless-first off for this run (" + t + ")");
         }
         this.hand();

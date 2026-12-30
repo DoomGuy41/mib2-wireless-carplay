@@ -29,6 +29,7 @@
 #include "mfi.h"
 #include "timing.h"
 #include "media.h"
+#include "micres.h"
 #include "content.h"
 #include "carplay_input.h"
 #include "carplay_hid.h"
@@ -158,6 +159,9 @@ static struct {
     u32  mic_len, mic_sent;
     int  mic_opus;                        /* D-084: the stream negotiated Opus: one CELT-only packet per frame (opusenc_wcar.h) */
     u32  mic_enc_us, mic_enc_n;           /* encode time of the first packets, logged once */
+    s64  mic_t0;                          /* D-130: when the first samples came; how many since; logged = the rate line is out */
+    u32  mic_in; int mic_rated;
+    micres mic_rs;                        /* the 16 kHz the car delivers -> the stream's rate */
     u32  start_fails;                     /* D-085: consecutive stock-output start failures (retry every 3 s, not per packet) */
     long start_fail_ms;
 } g_as[2] = { { .stype = -1, .atype = "-", .last_ms = -100000L }, { .stype = -1, .atype = "-", .last_ms = -100000L } };
@@ -315,7 +319,9 @@ static void aud_slot_reset(int slot, const char *why)
     wcar_aac_close(slot);                 /* D-081: a new stream starts with a fresh AAC decoder */
     wcar_opus_close(slot);                /* D-082: and a fresh Opus decoder */
     wcar_opusenc_close(slot);             /* D-084: and a fresh microphone encoder */
-    if (g_as[slot].mic_sent) wlog("media: microphone uplink on slot %d stopped - %u packets sent\n", slot, g_as[slot].mic_sent);
+    if (g_as[slot].mic_sent)
+        wlog("media: microphone uplink on slot %d stopped - %u packets sent, %u samples in %u ms, %u bytes came too late\n", slot,
+             g_as[slot].mic_sent, g_as[slot].mic_in, g_as[slot].mic_t0 ? (u32)((timing_local_us() - g_as[slot].mic_t0) / 1000) : 0, media_mic_dropped(slot));
     g_as[slot].stype = -1;
     g_as[slot].last_ms = -100000L;
     g_as[slot].mic_port = 0; g_as[slot].mic_sent = 0; g_as[slot].mic_len = 0;
@@ -1603,6 +1609,10 @@ static void aux_readable(int i)
                 g_as[sl].mic_enc_us = 0; g_as[sl].mic_enc_n = 0;
                 memcpy(g_as[sl].mic_key, k->mic_key, 32);
                 g_as[sl].mic_seq = 0; g_as[sl].mic_ts = 0; g_as[sl].mic_nonce = 0; g_as[sl].mic_len = 0; g_as[sl].mic_sent = 0;
+                g_as[sl].mic_t0 = 0; g_as[sl].mic_in = 0; g_as[sl].mic_rated = 0;
+                if (g_as[sl].mic_port && micres_open(&g_as[sl].mic_rs, k->rate) != 0) {
+                    wlog("media: the microphone's %u Hz cannot be made into %u Hz\n", MICRES_IN, k->rate); g_as[sl].mic_port = 0;
+                }
                 if (k->mic_port && !g_as[sl].mic_port)
                     wlog("media: the phone wants our microphone on stream %d but it is not mono PCM or Opus (%u ch%s) - no uplink\n",
                          g_aux[i].stype, k->ch, k->aac ? ", AAC-LC" : "");
@@ -1838,23 +1848,9 @@ static void audreq_poll(long now)
     wlog("modes: changeModes main audio TAKE sent to the phone (the car's source changed, request #%u)\n", seq);
 }
 
-/* D-068: the car microphone to the phone (telephony / Siri). Captured mono S16LE from the stock AudioStream input
- * thread -> S16BE -> RTP [80][pt = stream type][seq BE][timestamp BE][ssrc 0] sealed with the stream's Input key
- * (AAD = RTP 4..12, nonce = counter, appended LE) -> the phone's dataPort at the control connection's address, sent
- * from our own data socket of that family (FACT-UPSTREAM LIVI livi-gst-video/rust/mic seal_packet, stack.rs mic_plan) */
-static void mic_uplink(int sl)
+/* the full packets in mic_acc go out; comment at mic_uplink */
+static void mic_send(int sl, int conn, int fd, int v6, u32 frame)
 {
-    int conn = g_media_owner_conn;
-    if (conn < 0 || conn >= MAX_CONN || g_slot[conn].fd < 0 || !g_slot[conn].peerlen) return;
-    int v6 = ((const struct sockaddr *)(void *)g_slot[conn].peer)->sa_family == W_AF_INET6;
-    int fd = -1;
-    for (int k = 0; k < MAX_AUX; k++)
-        if (g_aux[k].fd >= 0 && g_aux[k].conn == conn && g_aux[k].stype == g_as[sl].stype && g_aux[k].v6 == v6 &&
-            !strcmp(g_aux[k].purpose, "audio-data")) { fd = g_aux[k].fd; break; }
-    if (fd < 0) return;
-    u32 frame = g_as[sl].mic_spp * 2;
-    u32 room = sizeof(g_as[sl].mic_acc) - g_as[sl].mic_len;
-    g_as[sl].mic_len += media_mic_read(sl, g_as[sl].mic_acc + g_as[sl].mic_len, room);
     while (g_as[sl].mic_len >= frame) {
         static u8 pcm[4096], pkt[4096 + CPS_RTP_HDR + CPS_RTP_TAIL];
         u32 plen = frame;
@@ -1898,6 +1894,43 @@ static void mic_uplink(int sl)
         g_as[sl].mic_seq++; g_as[sl].mic_ts += g_as[sl].mic_spp; g_as[sl].mic_nonce++;
         g_as[sl].mic_len -= frame;
         memmove(g_as[sl].mic_acc, g_as[sl].mic_acc + frame, g_as[sl].mic_len);
+    }
+}
+
+/* D-068: the car microphone to the phone (telephony / Siri). Captured mono S16LE from the stock AudioStream input
+ * thread -> S16BE -> RTP [80][pt = stream type][seq BE][timestamp BE][ssrc 0] sealed with the stream's Input key
+ * (AAD = RTP 4..12, nonce = counter, appended LE) -> the phone's dataPort at the control connection's address, sent
+ * from our own data socket of that family (FACT-UPSTREAM LIVI livi-gst-video/rust/mic seal_packet, stack.rs mic_plan) */
+static void mic_uplink(int sl)
+{
+    int conn = g_media_owner_conn;
+    if (conn < 0 || conn >= MAX_CONN || g_slot[conn].fd < 0 || !g_slot[conn].peerlen) return;
+    int v6 = ((const struct sockaddr *)(void *)g_slot[conn].peer)->sa_family == W_AF_INET6;
+    int fd = -1;
+    for (int k = 0; k < MAX_AUX; k++)
+        if (g_aux[k].fd >= 0 && g_aux[k].conn == conn && g_aux[k].stype == g_as[sl].stype && g_aux[k].v6 == v6 &&
+            !strcmp(g_aux[k].purpose, "audio-data")) { fd = g_aux[k].fd; break; }
+    if (fd < 0) return;
+    /* D-130: everything captured since the last call, converted to the stream's rate (micres.h) */
+    u32 frame = g_as[sl].mic_spp * 2;
+    for (;;) {
+        static short raw[MICRES_BUF];
+        micres *rs = &g_as[sl].mic_rs;
+        u32 got = media_mic_read(sl, (u8 *)raw, micres_room(rs) * 2) / 2;
+        micres_push(rs, raw, got);
+        u32 made = micres_pull(rs, raw, (sizeof(g_as[sl].mic_acc) - g_as[sl].mic_len) / 2);
+        if (!got && !made) break;
+        memcpy(g_as[sl].mic_acc + g_as[sl].mic_len, raw, made * 2);
+        g_as[sl].mic_len += made * 2;
+        if (got && !g_as[sl].mic_t0) g_as[sl].mic_t0 = timing_local_us();
+        else g_as[sl].mic_in += got;
+        mic_send(sl, conn, fd, v6, frame);
+    }
+    s64 us = g_as[sl].mic_t0 ? timing_local_us() - g_as[sl].mic_t0 : 0;
+    if (!g_as[sl].mic_rated && us > 5000000) {
+        g_as[sl].mic_rated = 1;
+        wlog("media: the car's microphone delivers %u Hz (expected %u), sent as %u Hz: %u packets in %u ms\n",
+             (u32)((u64)g_as[sl].mic_in * 1000 / (u32)(us / 1000)), MICRES_IN, g_as[sl].rate, g_as[sl].mic_sent, (u32)(us / 1000));
     }
 }
 
@@ -2328,6 +2361,8 @@ int main(int argc, char **argv)
         int mfds[4], nm = (advertise || ctrlint) ? mdns_fds(mfds, 4) : 0;
         for (int i = 0; i < nm; i++) { FD_SET(mfds[i], &rf); if (mfds[i] > maxfd) maxfd = mfds[i]; }
         wtimeval tv; tv.tv_sec = 1; tv.tv_usec = 0;
+        /* D-130: the microphone has no socket that wakes us; its packets must not wait for the phone's */
+        for (int i = 0; i < 2; i++) if (g_as[i].mic_port && media_audio_active(i)) { tv.tv_sec = 0; tv.tv_usec = 10000; }
         int sr = select(maxfd + 1, &rf, 0, 0, &tv);
         long now = now_ms();
         if (sr > 0) for (int i = 0; i < nm; i++) if (FD_ISSET(mfds[i], &rf)) mdns_process(mfds[i]);

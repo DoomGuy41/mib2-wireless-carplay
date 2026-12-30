@@ -84,13 +84,13 @@ copy_payload() {
   done < "$R/SIZES"
   cp "$R/perm.env" "$RUN/w2/trial.env" || return 1
   for f in wcar_v2.id wcar_phones.txt; do [ -f "$R/state/$f" ] && [ ! -f "$RUN/w2/$f" ] && cp "$R/state/$f" "$RUN/w2/$f"; done
-  sleep 2; : > "$RUN/saved"          # files newer than this one have changed since the copy
   return 0
 }
 # a newly paired phone is remembered across restarts
 save_state() {
+  # by content: file times said "new" on every tick in the car, 173 writes to the flash in one drive (D-132)
   new=0
-  for f in wcar_v2.id wcar_phones.txt; do [ -s "$RUN/w2/$f" ] && [ "$RUN/w2/$f" -nt "$RUN/saved" ] && new=1; done
+  for f in wcar_v2.id wcar_phones.txt; do [ -s "$RUN/w2/$f" ] && [ "$(cat "$RUN/w2/$f")" != "$(cat "$R/state/$f" 2>/dev/null)" ] && new=1; done
   [ "$new" = 1 ] || return 0
   sleep 2                            # let the daemon finish writing
   mount -uw "$APP" 2>/dev/null
@@ -100,7 +100,7 @@ save_state() {
     if cp "$RUN/w2/$f" "$R/state/$f.new" && [ "$(size "$R/state/$f.new")" = "$(size "$RUN/w2/$f")" ]; then mv "$R/state/$f.new" "$R/state/$f"; else ok=0; fi
   done
   sync; mount -ur "$APP" 2>/dev/null
-  [ "$ok" = 1 ] && { : > "$RUN/saved"; blog "the paired phone is saved"; }
+  [ "$ok" = 1 ] && blog "the paired phone is saved"
 }
 trim_logs() {   # the daemons append, so emptying a log is safe
   for f in "$RUN"/w2/*.log "$RUN/w2/events.txt" "$RUN/w2/diag.txt" "$RUN/boot.log" "${WCAR_SHMEM:-/dev/shmem}/btiap.log"; do

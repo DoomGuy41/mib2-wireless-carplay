@@ -29,6 +29,9 @@ public final class KeyCapture {
     /** D-076 (bridge): our wireless CarPlay music is the car's audio - prev/next go to the phone on any screen */
     static volatile boolean mediaActive;
 
+    /** D-131: not a key of the car: "play" for wcard_v2 (carplay_hid.c) */
+    static final int PLAY = 900;
+
     private KeyCapture() {
     }
 

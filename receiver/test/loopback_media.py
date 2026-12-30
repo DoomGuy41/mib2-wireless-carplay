@@ -383,6 +383,12 @@ try:
         d, _ = mic2.recvfrom(4096)
         pt = ChaCha20Poly1305(smic).decrypt(b'\0\0\0\0' + d[-8:], d[12:-8], d[4:12])
         opk.append((d[:12], pt))
+    # D-130: the car's microphone delivers 16 kHz; as 24 kHz that must still be 50 packets a second, also while the phone sends nothing
+    t0 = time.time()
+    while time.time() - t0 < 0.5: mic2.recvfrom(4096)      # what queued up while the packets above were sent
+    t0 = time.time(); more = 0; gap = 0; tl = t0
+    while time.time() - t0 < 1.5:
+        mic2.recvfrom(4096); more += 1; gap = max(gap, time.time() - tl); tl = time.time()
 except socket.timeout:
     pass
 mic2.close()
@@ -390,6 +396,7 @@ if os.environ.get('WCAR_HOST_FAKE_AUDIO') == '1':
     assert len(opk) >= 3, 'no Opus microphone uplink packets'
     for (h, p) in opk:
         assert h[0] == 0x80 and h[1] == 100 and p[0] == 0xD8 and len(p) == 120, (h.hex(), p[:4].hex(), len(p))
+    assert 70 <= more <= 80 and gap < 0.2, ('microphone packets in 1.5 s', more, 'largest gap', gap)
     ts = [struct.unpack('>I', h[4:8])[0] for h, _ in opk]
     sq = [struct.unpack('>H', h[2:4])[0] for h, _ in opk]
     assert ts[1] - ts[0] == 480 and ts[2] - ts[1] == 480 and sq[1] == sq[0] + 1 and sq[2] == sq[1] + 1, (ts, sq)

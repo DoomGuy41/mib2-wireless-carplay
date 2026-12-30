@@ -13,7 +13,7 @@ dist="${W2_DIST:-$here/dist/w2}"   # W2_DIST only for the host dry run (test/dry
 fail() { echo "package_w2: $*" >&2; exit 1; }
 [ -f "$cred" ] || fail "missing $cred - copy config/iap2-wcar.cfg.template there and fill it in (see config/README.md)"
 [ -f "$stock" ] || fail "stock iap2.cfg backup not found at the D0 backup path"
-for b in "$here/bin/wcard_v2" "$here/bin/wcar_selftest" "$pmlink"; do [ -f "$b" ] || fail "missing $b (run build.sh / the wcar-trial build.sh)"; done
+for b in "$here/bin/wcard_v2" "$here/bin/wcar_selftest" "$here/bin/cablequiet" "$pmlink"; do [ -f "$b" ] || fail "missing $b (run build.sh / the wcar-trial build.sh)"; done
 grep -q '^\[WiFi\]' "$cred" || fail "credentials file has no [WiFi] section"
 # keys may be written in any case in the local file; the staged copy gets the spelling the driver looks up
 grep -qi '^ssid=.' "$cred" || fail "credentials file needs an SSID= line"
@@ -35,8 +35,8 @@ awk 'BEGIN{p=0}
 last=$(grep '^\[' "$dist/iap2.cfg" | tail -1)
 [ "$last" = "[WiFi]" ] || fail "staged iap2.cfg: last section is $last, expected [WiFi]"
 grep -q '^Channel=[0-9]' "$dist/iap2.cfg" || fail "credentials [WiFi] needs a Channel= line (fallback when the unit cannot read the AP channel)"
-cp "$here/bin/wcard_v2" "$here/bin/wcar_selftest" "$pmlink" "$here/install.sh" "$here/uninstall.sh" "$dist/"
-chmod 755 "$dist/wcard_v2" "$dist/wcar_selftest" "$dist/pmlink" "$dist/install.sh" "$dist/uninstall.sh"
+cp "$here/bin/wcard_v2" "$here/bin/wcar_selftest" "$here/bin/cablequiet" "$pmlink" "$here/install.sh" "$here/uninstall.sh" "$dist/"
+chmod 755 "$dist/wcard_v2" "$dist/cablequiet" "$dist/wcar_selftest" "$dist/pmlink" "$dist/install.sh" "$dist/uninstall.sh"
 # iAP2-over-Bluetooth pieces (handoff PIECE 1 + 2; install.sh only touches them when W2_BTIAP/W2_IAP2BTD=1).
 # The wrapper + module are staged as dist/w2/PhoneCustomer/{btstack,libbtiap.so} and the whole directory
 # is pmlink'd onto /eso/bin/PhoneCustomer (which does not exist on this unit; trial-5 O3 fix).
@@ -49,7 +49,7 @@ cp "$btd/bin/iap2btd" "$dist/iap2btd"
 cp "$here/../wired-cluster-nav/bin/libwirednav.so" "$here/../wired-cluster-nav/mm-ipod.sh" "$dist/"   # D-101
 mkdir -p "$dist/lab5g/config"; cp "$here/lab5g/config/80211d_domain.conf" "$dist/lab5g/config/"   # D-092 5 GHz lab
 chmod 755 "$dist/PhoneCustomer/libbtiap.so" "$dist/PhoneCustomer/btstack" "$dist/iap2btd" "$dist/libwirednav.so" "$dist/mm-ipod.sh"
-( cd "$dist" && for f in wcard_v2 wcar_selftest pmlink install.sh uninstall.sh iap2btd libwirednav.so mm-ipod.sh PhoneCustomer/libbtiap.so PhoneCustomer/btstack lab5g/config/80211d_domain.conf; do shasum -a 256 "$f"; done > SHA256SUMS.txt )
+( cd "$dist" && for f in wcard_v2 wcar_selftest cablequiet pmlink install.sh uninstall.sh iap2btd libwirednav.so mm-ipod.sh PhoneCustomer/libbtiap.so PhoneCustomer/btstack lab5g/config/80211d_domain.conf; do shasum -a 256 "$f"; done > SHA256SUMS.txt )
 echo "staged $dist"
 cat "$dist/SHA256SUMS.txt"
 echo "iap2.cfg staged ($(wc -l < "$dist/iap2.cfg" | tr -d ' ') lines; contains credentials, not listed)"

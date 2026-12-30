@@ -308,7 +308,8 @@ static void out_cb(unsigned int frames, u64 now_ticks, void *buf, unsigned int b
     if (n < bytes) memset(dst + n, 0, bytes - n);      /* underrun: silence */
 }
 
-/* the capture push (D-068): CAudioInputThread::thread 0x445e8 reads the driver, keeps one 16-bit channel and calls
+/* the capture push (D-068): CAudioInputThread::thread 0x445e8 reads the driver, keeps every third 16-bit sample (48 kHz -> 16 kHz, whatever
+ * rate the stream has: D-130) and calls
  * self[0x30](sample_count u32, UpTicks u64, buf, bytes, self[0x34]) at 0x447e4 - the same shape as the output
  * callback (FACT-ARTIFACT libairplay 193a4fd9). We copy the mono S16LE block into the slot's mic ring. */
 static void in_cb(unsigned int frames, u64 now_ticks, void *buf, unsigned int bytes, void *ctx)
@@ -334,6 +335,7 @@ static void in_cb(unsigned int frames, u64 now_ticks, void *buf, unsigned int by
     pthread_mutex_unlock(&a->mu);
 }
 
+u32 media_mic_dropped(int slot) { return slot >= 0 && slot < AUD_SLOTS ? A[slot].mic_drop : 0; }
 u32 media_mic_read(int slot, u8 *out, u32 cap)
 {
     if (slot < 0 || slot >= AUD_SLOTS || !A[slot].aud || !A[slot].input) return 0;
@@ -382,7 +384,7 @@ int media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 chan
         if (mlog) mlog("media: audio slot %d: capture enabled (input=1 -> %d) for the phone's microphone uplink\n", slot, ir);
     }
     cushion_init(&a->cu, rate, channels, input ? 60 : slot ? 80 : 150);   /* ms; a call must not lag */
-    pthread_mutex_lock(&a->mu); a->head = a->count = 0; a->mic_head = a->mic_count = 0; pthread_mutex_unlock(&a->mu);
+    pthread_mutex_lock(&a->mu); a->head = a->count = 0; a->mic_head = a->mic_count = a->mic_drop = 0; pthread_mutex_unlock(&a->mu);
     r = f_ASCheckPrepare(a->aud);
     if (mlog) mlog("media: audio slot %d: AudioStreamPrepare -> %d (stream %u, %s, %u Hz x%u; ACK callback answers itself)\n",
                    slot, r, stype, atype ? atype : "-", rate, channels);
@@ -461,13 +463,12 @@ int  media_screen_active(void) { return 0; }
 /* host: WCAR_HOST_FAKE_AUDIO=1 makes the audio outputs "start" (PCM is counted) and the capture deliver a 20 ms
  * block of a known pattern per call, so the loopback can check the microphone uplink end to end */
 static int fake_on[2], fake_in[2];
-static u32 fake_rate[2];
 static int fake_audio(void) { const char *e = getenv("WCAR_HOST_FAKE_AUDIO"); return e && e[0] == '1'; }
 int  media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 channels, int input)
 {
-    (void)stype; (void)atype; (void)channels;
+    (void)stype; (void)atype; (void)rate; (void)channels;
     if (!fake_audio() || slot < 0 || slot > 1) return -1;
-    fake_on[slot] = 1; fake_in[slot] = input; fake_rate[slot] = rate;
+    fake_on[slot] = 1; fake_in[slot] = input;
     if (mlog) mlog("media: host fake audio slot %d started (input=%d)\n", slot, input);
     return 0;
 }
@@ -479,13 +480,15 @@ u32  media_mic_read(int slot, u8 *out, u32 cap)
     static long last[2];
     if (slot < 0 || slot > 1 || !fake_on[slot] || !fake_in[slot]) return 0;
     long t = now_ms();
-    if (t - last[slot] < 20) return 0;             /* real-time pace */
-    last[slot] = t;
-    u32 blk = fake_rate[slot] ? fake_rate[slot] / 50 * 2 : 640;   /* 20 ms of mono at the stream's rate (D-084) */
+    if (t - last[slot] > 1000) last[slot] = t - 20;
+    if (t - last[slot] < 20 || cap < 640) return 0;  /* real-time pace */
+    last[slot] += 20;
+    u32 blk = 640;                                   /* 20 ms at 16 kHz, whatever the stream's rate is, as the car does (D-130) */
     u32 n = cap < blk ? cap : blk;
     for (u32 i = 0; i + 1 < n; i += 2) { out[i] = (u8)(i / 2); out[i + 1] = 0x10; }   /* S16LE samples 0x10nn */
     return n & ~1u;
 }
+u32  media_mic_dropped(int slot) { (void)slot; return 0; }
 void media_teardown(void) {}
 u32  media_frames_decoded(void) { return frames_decoded; }
 u32  media_pcm_written(void) { return pcm_written; }

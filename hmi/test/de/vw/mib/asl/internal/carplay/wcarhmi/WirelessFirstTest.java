@@ -45,6 +45,28 @@ public class WirelessFirstTest {
         check(left.length == 1 && left[0] == android, "iPhones leave the list, an Android phone stays");
         check(WirelessFirst.apples(new Device[]{phone, android, fresh}) == 2 && WirelessFirst.apples(null) == 0, "count");
         check(WirelessFirst.strip(new Device[0]).length == 0, "empty list");
+
+        // D-131: the music goes on when plugging in paused it
+        PlugResume r = new PlugResume();
+        r.step("play", false, t);
+        r.plugged(t + 500L);
+        check(!r.step("pause", false, t + 1500L), "paused by the plug: first let the phone settle");
+        check(r.step("pause", false, t + 3500L), "then play on");
+        check(!r.step("pause", false, t + 4500L), "once only");
+        r.step("play", false, t + 10000L);
+        r.plugged(t + 10500L);
+        r.step("play", false, t + 14000L);
+        check(!r.step("pause", false, t + 23000L), "a pause later is the user's");
+        r.step("pause", false, t + 30000L);
+        r.plugged(t + 31000L);
+        check(!r.step("pause", false, t + 34000L), "it was paused before: stays paused");
+        r.step("play", false, t + 40000L);
+        r.plugged(t + 40500L);
+        r.step("pause", true, t + 42000L);
+        check(!r.step("pause", false, t + 44000L), "a call or Siri paused it: not ours");
+        r = new PlugResume();
+        r.plugged(t);
+        check(!r.step("-", false, t + 3000L) && !r.step("pause", false, t + 4000L), "play state unknown before: nothing");
         if (fails > 0) {
             System.out.println("FAILED " + fails);
             System.exit(1);

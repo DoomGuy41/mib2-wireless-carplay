@@ -27,7 +27,7 @@ mkdir -p "$APP/wcar.new/w2/PhoneCustomer" "$APP/wcar.new/state" || fail "cannot 
 while read f n; do
   cp "$SRC/w2/$f" "$APP/wcar.new/w2/$f"; [ "$(size "$APP/wcar.new/w2/$f")" = "$n" ] || fail "copying $f (storage full?)"
 done < "$SRC/SIZES"
-chmod 755 "$APP"/wcar.new/w2/wcard_v2 "$APP"/wcar.new/w2/iap2btd "$APP"/wcar.new/w2/pmlink "$APP"/wcar.new/w2/*.sh "$APP"/wcar.new/w2/PhoneCustomer/*
+chmod 755 "$APP"/wcar.new/w2/wcard_v2 "$APP"/wcar.new/w2/iap2btd "$APP"/wcar.new/w2/cablequiet "$APP"/wcar.new/w2/pmlink "$APP"/wcar.new/w2/*.sh "$APP"/wcar.new/w2/PhoneCustomer/*
 for f in SIZES perm.env boot.sh gate.sh; do cp "$SRC/$f" "$APP/wcar.new/$f"; [ "$(size "$APP/wcar.new/$f")" = "$(size "$SRC/$f")" ] || fail "copying $f"; done
 # the pairing: the one already on the unit, else the one from the card trials
 for f in wcar_v2.id wcar_phones.txt; do

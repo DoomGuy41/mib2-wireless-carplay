@@ -28,6 +28,11 @@ slay wcard_v2 2>/dev/null
 [ -f "$W2/iap2btd_tun.pid" ] && slay -f "$(cat "$W2/iap2btd_tun.pid")" 2>/dev/null   # D-071 tunnel instance
 slay iap2btd 2>/dev/null
 rm -f "$W2/iap2btd.pid" "$W2/iap2btd_tun.pid"
+# D-131: without the hold file the helper gives the phone its USB mode back; then it goes
+if [ -f "$W2/cablequiet.pid" ]; then
+  rm -f "$SHMEM/wcar_cable.hold"; sleep 1
+  kill "$(cat "$W2/cablequiet.pid")" 2>/dev/null; rm -f "$W2/cablequiet.pid"
+fi
 
 # D-092: stop the 5 GHz lab ladder first, so it cannot change the AP while it is being reverted
 [ -f "$W2/lab5g.pid" ] && kill "$(cat "$W2/lab5g.pid")" 2>/dev/null

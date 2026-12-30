@@ -210,6 +210,7 @@ static int cphid_forward(int kind, int a, int b, int c) {
         const char *what = "not forwarded";
         if (keyId == 10 || keyId == 9) { r = click_index(CPDEV_MEDIA, CPHID_MEDIA_NEXT); what = "next track"; }
         else if (keyId == 7 || keyId == 8) { r = click_index(CPDEV_MEDIA, CPHID_MEDIA_PREV); what = "previous track"; }
+        else if (keyId == 900) { r = click_index(CPDEV_MEDIA, CPHID_MEDIA_PLAY); what = "play"; }   /* D-131: PlugResume */
         if (hlog) hlog("keys: key %d -> %s (%d)\n", keyId, what, r);
         return r;
     }

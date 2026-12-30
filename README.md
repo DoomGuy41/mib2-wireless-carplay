@@ -17,7 +17,8 @@ tied to exact binary hashes and refuses to load anywhere else.
 | Two map apps open: the idle one no longer clears the directions of the guiding one; after a call the CarPlay sound source is kept 15 s so that the radio does not cut in | host-tested; not run in a car |
 | Lanes, exit numbers, phone battery, missed calls, favourites on the cluster; radio arrow keys follow the radio setting | host-tested; unknown which of these this cluster draws |
 | 2.4 GHz tuning (20 MHz, more transmit power, larger buffers, phone link statistics) | host-tested; its effect is not measured |
-| Plugging the phone in to charge does not start CarPlay over the cable while wireless is up or on its way | passes on the emulated unit, not yet in the car |
+| Plugging the phone in to charge does not start CarPlay over the cable while wireless is up or on its way | works in the car, but the phone then moved its sound to "Dock Connector"; fix (`receiver/src/cablequiet.c`) tested on a fake USB stack only |
+| Your voice in calls | garbled in the car: the microphone always delivers 16 kHz and was sent as 24/48 kHz; converted now (`receiver/src/micres.c`), not yet in the car |
 | "For your own safety" message at the start: a tick box in Settings > Screen turns it off, and CarPlay is no longer black underneath it | the switch works in the car |
 | Permanent install without an SD card | works in the car; the start was slow because Bluetooth was restarted. Its module now goes in place before Bluetooth starts (emulated unit only so far) |
 | 5 GHz | the phone never joined the unit's 5 GHz network; not pursued |

@@ -300,6 +300,7 @@ public final class WcarHmiBridge implements Runnable {
             }
             WirelessFirst.enabled = nowOn && this.wfirst;
             WirelessFirst.POLICY.step(WirelessFirst.enabled, this.known, stage, System.currentTimeMillis());
+            WirelessFirst.quiet();                       // D-131
         }
 
         public void run() {
@@ -644,6 +645,12 @@ public final class WcarHmiBridge implements Runnable {
                         // D-073: the phone's Now Playing (tunnel engine -> wcar_np.txt) -> the cluster rows
                         try {
                             NowPlayingFeed.tick(this.on && v.stage >= StatusV2.CONNECTED && gateIdle && !v.wired, logger);
+                            // D-131: plugged in to charge, and the music stopped with it
+                            if (WirelessFirst.RESUME.step(NowPlayingFeed.status, v.call > 0 || v.speech > 0
+                                    || v.audio && "telephony".equals(v.atype), now)) {
+                                log("cable: the music paused when the phone was plugged in - asked it to play on");
+                                InputSeam.publish(InputSeam.keyLine(KeyCapture.PLAY, KeyCapture.EDGE_PRESSED));
+                            }
                         } catch (LinkageError e) {
                             NP_ENABLED = false;
                             log("nowplaying: disabled (" + e + ")");
