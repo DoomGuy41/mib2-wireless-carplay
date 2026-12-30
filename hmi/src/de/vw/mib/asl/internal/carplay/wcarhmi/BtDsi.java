@@ -210,7 +210,7 @@ final class BtDsi {
      */
     static String CONNECT_REQ = "/dev/shmem/wcar_btconnect.req";
     static final long AUTO_POLL_MS = 1000L;
-    static final long AUTO_SETTLE_MS = 2000L;   // a phone that opens iAP2 itself does so within this
+    static final long AUTO_SETTLE_MS = 1000L;   // a phone that opens iAP2 itself does so within this
     static final long AUTO_GAP_MS = 25000L;     // one attempt of libbtiap gives up after 20 s
     static final int AUTO_TRIES = 12;
     static final int AUTO_NONE = 0;
@@ -279,6 +279,72 @@ final class BtDsi {
         autoSent = 0;
     }
 
+    /** the remembered phone is in the car's list but not connected: call it ourselves, instead of waiting for the car's own
+     *  reconnect, which comes late after the start. libbtiap opens the link, then iAP2 on it. At most PAGE_TRIES times until
+     *  a link was up again: a phone that is not there must not keep the radio busy. */
+    static final int PAGE_TRIES = 3;
+    static final long PAGE_GAP_MS = 22000L;
+    private static int paged;
+    private static long pagedAt = -1L;
+
+    static synchronized int pageStep(int services, boolean allowed, boolean linked, long now) {
+        if (linked) {
+            paged = 0;
+            pagedAt = now;                   // a session that ends: the phone went away or comes back by itself first
+            return AUTO_NONE;
+        }
+        if (services != 0 || !allowed || paged >= PAGE_TRIES
+                || (pagedAt >= 0L && now >= pagedAt && now - pagedAt < PAGE_GAP_MS)) {
+            return AUTO_NONE;
+        }
+        paged++;
+        pagedAt = now;
+        return AUTO_REQUEST;
+    }
+
+    static synchronized void pageReset() {
+        paged = 0;
+        pagedAt = -1L;
+    }
+
+    /** the phone's Bluetooth music link (A2DP and AVRCP) as last read: 1 up, 0 down, -1 not known */
+    static volatile int mediaLink = -1;
+
+    /** session with music: drop the phone's Bluetooth music link now (ASL thread); not counted as one of the later rounds */
+    static void dropMedia(final String name, final AslHmiSink.Log log) {
+        ThreadSwitchingTarget ts = ServiceManager.aslThreadSwitch;
+        synchronized (BtDsi.class) {
+            if (disabled || autoBroken || ts == null || name == null || name.length() == 0) {
+                return;
+            }
+        }
+        ts.enqueue(new Runnable() {
+            public void run() {
+                try {
+                    Object[] dev = find(null, name);
+                    int svc = dev == null ? 0 : ((Integer) dev[1]).intValue();
+                    mediaLink = (svc & MEDIA) != 0 ? 1 : 0;
+                    if (mediaLink == 0) {
+                        return;
+                    }
+                    DSIBluetooth bt = service();
+                    if (bt != null) {
+                        listen(log);
+                        bt.requestDisconnectService((String) dev[0], MEDIA);
+                        log.log("btspi: the phone's Bluetooth music link is dropped before CarPlay becomes the source");
+                    }
+                } catch (LinkageError e) {
+                    synchronized (BtDsi.class) {
+                        autoBroken = true;
+                    }
+                    log.log("btspi: early drop disabled (" + e + ")");
+                } catch (Throwable t) {
+                    log.log("btspi: early drop failed: " + t);
+                }
+            }
+        });
+    }
+
     static synchronized int autoTry() {
         return autoSent;
     }
@@ -304,6 +370,10 @@ final class BtDsi {
                     Object[] dev = find(null, name);
                     int svc = dev == null ? 0 : ((Integer) dev[1]).intValue();
                     firstState = svc == 0 ? 0 : 1;
+                    mediaLink = dev == null ? -1 : (svc & MEDIA) != 0 ? 1 : 0;
+                    if (dev != null && pageStep(svc, allowed && !noout && clampSOn(), linked, now) == AUTO_REQUEST) {
+                        requestIap((String) dev[0], "the phone is not connected yet - calling it (" + paged + "/" + PAGE_TRIES + ")", log);
+                    }
                     if (autoStep(svc, allowed && !noout, linked, now) == AUTO_REQUEST) {
                         requestIap((String) dev[0], "the phone has been connected over Bluetooth for "
                                 + (AUTO_SETTLE_MS / 1000L) + " s (services 0x" + Integer.toHexString(svc)

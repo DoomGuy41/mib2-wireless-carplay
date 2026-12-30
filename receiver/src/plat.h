@@ -14,6 +14,7 @@ typedef unsigned short u16;
 typedef unsigned int u32;
 typedef unsigned long long u64;
 typedef long long s64;
+typedef short s16;
 
 #ifdef WCAR_HOST
 #include <stdio.h>
@@ -115,6 +116,7 @@ int gettimeofday(wtimeval *, void *);
 typedef struct { u32 fds_bits[FD_SETSIZE / 32]; } fd_set;
 #define FD_ZERO(s)   memset((s), 0, sizeof(fd_set))
 #define FD_SET(fd,s) ((s)->fds_bits[(fd) >> 5] |= (1u << ((fd) & 31)))
+#define FD_CLR(fd,s) ((s)->fds_bits[(fd) >> 5] &= ~(1u << ((fd) & 31)))
 #define FD_ISSET(fd,s) (((s)->fds_bits[(fd) >> 5] >> ((fd) & 31)) & 1u)
 int select(int, fd_set *, fd_set *, fd_set *, wtimeval *);
 

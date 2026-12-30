@@ -14,7 +14,8 @@ TICK="${WCAR_TICK:-20}"
 HMIOK="${WCAR_HMI_OK:-120}"
 LOGMAX=400000
 size() { set -- $(wc -c < "$1" 2>/dev/null); echo "${1:-0}"; }
-blog() { echo "$*" >> "$RUN/boot.log" 2>/dev/null; }
+# "+N": seconds since this script started (about 11 s after the unit did); the unit has no date command
+blog() { echo "+${SECONDS:-?} $*" >> "$RUN/boot.log" 2>/dev/null; }
 off() { [ -f "$R/off" ] && return 0; for s in $SDS; do [ -f "$s/wcarperm.off" ] && return 0; done; return 1; }
 hmi_up() { pidin arg 2>/dev/null | grep -q '[j]9'; }
 leave() { : > "$RUN/boot.pid"; exit "$1"; }
@@ -83,13 +84,13 @@ copy_payload() {
   done < "$R/SIZES"
   cp "$R/perm.env" "$RUN/w2/trial.env" || return 1
   for f in wcar_v2.id wcar_phones.txt; do [ -f "$R/state/$f" ] && [ ! -f "$RUN/w2/$f" ] && cp "$R/state/$f" "$RUN/w2/$f"; done
-  sleep 2; : > "$RUN/saved"          # files newer than this one have changed since the copy
   return 0
 }
 # a newly paired phone is remembered across restarts
 save_state() {
+  # by content: file times said "new" on every tick in the car, 173 writes to the flash in one drive (D-132)
   new=0
-  for f in wcar_v2.id wcar_phones.txt; do [ -s "$RUN/w2/$f" ] && [ "$RUN/w2/$f" -nt "$RUN/saved" ] && new=1; done
+  for f in wcar_v2.id wcar_phones.txt; do [ -s "$RUN/w2/$f" ] && [ "$(cat "$RUN/w2/$f")" != "$(cat "$R/state/$f" 2>/dev/null)" ] && new=1; done
   [ "$new" = 1 ] || return 0
   sleep 2                            # let the daemon finish writing
   mount -uw "$APP" 2>/dev/null
@@ -99,7 +100,7 @@ save_state() {
     if cp "$RUN/w2/$f" "$R/state/$f.new" && [ "$(size "$R/state/$f.new")" = "$(size "$RUN/w2/$f")" ]; then mv "$R/state/$f.new" "$R/state/$f"; else ok=0; fi
   done
   sync; mount -ur "$APP" 2>/dev/null
-  [ "$ok" = 1 ] && { : > "$RUN/saved"; blog "the paired phone is saved"; }
+  [ "$ok" = 1 ] && blog "the paired phone is saved"
 }
 trim_logs() {   # the daemons append, so emptying a log is safe
   for f in "$RUN"/w2/*.log "$RUN/w2/events.txt" "$RUN/w2/diag.txt" "$RUN/boot.log" "${WCAR_SHMEM:-/dev/shmem}/btiap.log"; do
@@ -109,7 +110,7 @@ trim_logs() {   # the daemons append, so emptying a log is safe
 stack_on() { [ -n "$IPID" ] && kill -0 "$IPID" 2>/dev/null; }
 start_stack() {
   STARTS=$((STARTS+1)); T0=$T
-  W2_FOREGROUND=1 /bin/sh "$RUN/w2/install.sh" "$RUN/w2" > /dev/null 2>&1 &
+  WCAR_T0="${SECONDS:-0}" W2_FOREGROUND=1 /bin/sh "$RUN/w2/install.sh" "$RUN/w2" > /dev/null 2>&1 &
   IPID=$!; blog "t=${T}s start $STARTS (pid $IPID)"
 }
 stop_stack() {
@@ -126,7 +127,7 @@ copy_payload || { early_undo; leave 1; }
 w=0
 while [ "$w" -lt "${WCAR_WAIT:-150}" ]; do
   bt_up && ifconfig uap0 > /dev/null 2>&1 && break
-  sleep 2; w=$((w+2))
+  sleep 1; w=$((w+1))
 done
 if [ "$EARLY" = 1 ]; then
   bt_up || { blog "early: Bluetooth never started - module taken out again"; early_undo; }

@@ -86,6 +86,7 @@ public final class FeedbackPolicy {
     private int ourRow = -1;             // D-074: our App-Connect row index (bridge, from AppConnectList)
     private int canvasShown = -1;        // D-074: display probe - 1 = context 71 with displayable 59 on screen, -1 unknown
     private int shownZero;
+    private long zeroAt = -1L;           // since when: two looks, a normal poll apart, however fast the bridge polls
     private boolean seenShown;           // the probe confirmed our canvas on screen since it was entered
     private String tapLabel = "";
     private int canvasEntries;           // D-075: counts every (re-)entry of our canvas (bridge -> key-frame request)
@@ -191,7 +192,8 @@ public final class FeedbackPolicy {
         if (now - this.lastActionAt < MIN_ACTION_GAP_MS && now >= this.lastActionAt) {
             // D-078: the second step into the CarPlay screen (enter after the context request) needs one poll, not
             // the popups' 2 s minimum display time - trial 31 sat 4 s on the App-Connect screen between the steps
-            boolean enterStep = this.ctxRequested && !this.canvas && !this.heldOut && st >= StatusV2.CONNECTED
+            // the first step need not wait for the "connecting" popup's 2 s either: the HMI keeps those by itself
+            boolean enterStep = !this.canvas && !this.heldOut && st >= StatusV2.CONNECTED
                     && m.canvas && this.screenTaken(v) && this.pendingError == null && !this.pendingDisconnected;
             if (!enterStep || now - this.lastActionAt < CANVAS_STEP_MS) {
                 return;
@@ -270,6 +272,7 @@ public final class FeedbackPolicy {
             }
             if (this.canvasShown == 1 && !this.leftAwait) {
                 this.shownZero = 0;
+                this.zeroAt = -1L;
                 if (this.canvas) {
                     this.seenShown = true;
                 } else if (m.canvas && v.media) {
@@ -281,7 +284,7 @@ public final class FeedbackPolicy {
                     CanvasReentry.setActive(true);
                     this.lastAction = "canvas-entered-by-hmi";
                 }
-            } else if (this.canvasShown == 0 && this.canvas && this.seenShown && ++this.shownZero >= 2) {
+            } else if (this.canvasShown == 0 && this.canvas && this.seenShown && this.gone(now)) {
                 this.canvas = false;
                 this.seenShown = false;
                 this.heldOut = true;          // HOME / MENU: the user went to the car's screens - no automatic return
@@ -369,6 +372,7 @@ public final class FeedbackPolicy {
                     this.canvasEntries++;
                     this.seenShown = false;
                     this.shownZero = 0;
+                    this.zeroAt = -1L;
                     this.enteredAt = now;
                     this.reEnterTried = false;
                     CanvasReentry.setActive(true);
@@ -508,6 +512,18 @@ public final class FeedbackPolicy {
         this.canvasShown = shown;
     }
 
+    /** D-128: our canvas was off the screen between two polls, so a "shown" is a real one again */
+    private boolean gone(long now) {
+        if (this.zeroAt < 0L || now < this.zeroAt) {
+            this.zeroAt = now;
+        }
+        return ++this.shownZero >= 2 && now - this.zeroAt >= WcarHmiBridge.POLL_MS * 9L / 10L;
+    }
+
+    public void canvasWasGone() {
+        this.leftAwait = false;
+    }
+
     /** D-074: bridge, every poll: our App-Connect row index (-1 = not shown) */
     public void setOurRow(int row) {
         this.ourRow = row;
@@ -528,6 +544,7 @@ public final class FeedbackPolicy {
         this.cpRow = -1;
         this.seenShown = false;
         this.shownZero = 0;
+        this.zeroAt = -1L;
         this.heldOut = false;
         this.popupOurs = false;
         this.canvas = false;

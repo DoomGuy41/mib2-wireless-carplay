@@ -11,15 +11,16 @@
 export PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin:/mnt/app/armle/bin:/mnt/app/armle/sbin:/mnt/app/armle/usr/bin:/mnt/app/armle/usr/sbin:/eso/bin:$PATH
 unset LD_PRELOAD
 R=${U_ROOT:-/mnt/app/wcarui}; RUN=${U_RUN:-/ramdisk/wcar}; S=${U_SHMEM:-/dev/shmem}; O=${U_OTA:-/mnt/ota}; CFG=${U_CFG:-/etc/mm/iap2.cfg}
-UAP=${U_UAP:-/mnt/app/armle/sbin/uaputl}; SDS=${U_SDS:-/fs/sda0 /fs/sdb0}; TICK=${U_TICK:-2}; SLOW=${U_SLOW:-1}; EB=${U_ESOBIN:-/eso/bin}
+UAP=${U_UAP:-/mnt/app/armle/sbin/uaputl}; SDS=${U_SDS:-/fs/sda0 /fs/sdb0}; TICK=${U_TICK:-2}; SLOW=${U_SLOW:-0.5}; EB=${U_ESOBIN:-/eso/bin}
 W=$RUN/w2; REQ=$S/wcar_ui.req; ST=$S/wcar_ui.txt; PID=$S/wcar_ui.pid; P=$O/wcar_state
 IPID=""; STARTS=0; T=0; T0=0; STATE=off; EARLY=0; NAME=""
 
 size() { set -- $(wc -c < "$1" 2>/dev/null); echo "${1:-0}"; }
-ulog() { echo "$T $*" >> $RUN/ui.log 2>/dev/null; }
+# T: seconds since this starter began
+ulog() { T=$SECONDS; echo "$T $*" >> $RUN/ui.log 2>/dev/null; }
 st()   { STATE="$*"; echo "$STATE" > $ST 2>/dev/null; ulog "state: $STATE"; }
 asked() { [ -f $REQ ] && { r=""; read r < $REQ; rm -f $REQ; [ "$r" = "$1" ] && return 0; }; return 1; }
-up()   { pidin ar 2>/dev/null | grep '[w]card_v2 -p' >/dev/null; }          # not its short self-check (-t)
+up()   { [ -s $W/wcard_v2.pid ] && read dp < $W/wcard_v2.pid && [ -n "$dp" ] && kill -0 "$dp" 2>/dev/null && return 0; pidin ar 2>/dev/null | grep '[w]card_v2 -p' >/dev/null; }          # not its short self-check (-t)
 alive() { [ -n "$IPID" ] && kill -0 "$IPID" 2>/dev/null; }
 
 bt_up() { pidin ar 2>/dev/null | grep '[b]tstack' >/dev/null; }
@@ -87,28 +88,29 @@ config() {
 ready() {
 	grep '^\[transport\]' $CFG >/dev/null 2>&1 && config || return 1
 	last=$(cat $P/ssid 2>/dev/null)
-	if [ "$NAME" != "$last" ]; then [ $T -ge ${U_SETTLE:-30} ] || return 1; fi
-	was="$ss$k"; sleep 1; T=$((T+1)); config && [ "$ss$k" = "$was" ]
+	T=$SECONDS; if [ "$NAME" != "$last" ]; then [ $T -ge ${U_SETTLE:-30} ] || return 1; fi
+	was="$ss$k"; sleep 0.3; config && [ "$ss$k" = "$was" ]
 }
 
 launch() {
 	STARTS=$((STARTS+1)); T0=$T
 	for f in install iap2btd wcard_v2; do [ -f $W/$f.log ] && mv -f $W/$f.log $W/$f.last 2>/dev/null; done
-	WCAR_RUN=u$RANDOM W2_FOREGROUND=1 /bin/sh $W/install.sh $W > $RUN/session.out 2>&1 < /dev/null &
+	rm -f $W/wcard_v2.pid
+	WCAR_T0=$SECONDS WCAR_RUN=u$RANDOM W2_FOREGROUND=1 /bin/sh $W/install.sh $W > $RUN/session.out 2>&1 < /dev/null &
 	IPID=$!; ulog "start $STARTS, pid $IPID"
 }
 ses_on() {   # $1 = how long to wait for Bluetooth and the hotspot, seconds
 	st starting; STARTS=0
 	payload || { st error files; return 1; }
-	w=0; while [ $w -lt $1 ]; do bt_up && ready && break; sleep $SLOW; w=$((w+SLOW)); T=$((T+SLOW)); asked stop && { st off; return 0; }; done
+	w0=$SECONDS; while [ $((SECONDS-w0)) -lt $1 ]; do bt_up && ready && break; sleep $SLOW; asked stop && { st off; return 0; }; done
 	grep '^\[transport\]' $CFG >/dev/null || { st error settings; return 1; }
 	config || { st error hotspot; return 1; }
 	up && /bin/sh $W/uninstall.sh $W > /dev/null 2>&1
-	launch; w=0
-	while [ $w -lt ${U_MAX:-180} ]; do
-		sleep $SLOW; w=$((w+SLOW)); T=$((T+SLOW))
+	launch; w0=$SECONDS
+	while [ $((SECONDS-w0)) -lt ${U_MAX:-180} ]; do
+		sleep $SLOW
 		asked stop && { ses_off; return 0; }
-		up && { st on; [ -n "$NAME" ] && echo "$NAME" > $P/ssid 2>/dev/null; ulog "up after $w s"; return 0; }
+		up && { st on; [ -n "$NAME" ] && echo "$NAME" > $P/ssid 2>/dev/null; ulog "up after $((SECONDS-w0)) s"; return 0; }
 		alive || break
 	done
 	ulog "no session: $(tail -1 $RUN/session.out 2>/dev/null)"; ses_off; st error start; logs; return 1
@@ -125,9 +127,9 @@ if [ -s $PID ]; then read p < $PID; [ "$p" != "$$" ] && kill -0 "$p" 2>/dev/null
 echo $$ > $PID; rm -f $REQ; : > $RUN/ui.log
 st off
 if [ -f $O/wcar_auto ]; then early; ses_on 150 || { [ "$EARLY" = 1 ] && early_off; }; fi
-n=0
+n=0; TRIES=0; ERRAT=0
 while :; do
-	sleep $TICK; T=$((T+TICK)); n=$((n+1))
+	sleep $TICK; T=$SECONDS; n=$((n+1))
 	if [ -f $REQ ]; then
 		r=""; read r < $REQ; rm -f $REQ
 		case "$r" in
@@ -135,13 +137,22 @@ while :; do
 			stop)  [ "$STATE" = off ] || ses_off;;
 		esac
 	fi
-	[ "$STATE" = on ] || continue
+	# a start that failed is tried again by itself (it used to stay off until the next drive or a touch of the tick box)
+	case "$STATE" in
+		error*) [ -f $O/wcar_auto ] || continue
+			[ $ERRAT = 0 ] && ERRAT=$T
+			if [ $((T-ERRAT)) -ge ${U_AGAIN:-60} ] && [ $TRIES -lt 10 ]; then TRIES=$((TRIES+1)); ERRAT=0; ulog "trying again ($TRIES)"; ses_on 40; fi
+			continue;;
+		on) ERRAT=0;;
+		*) ERRAT=0; continue;;
+	esac
 	if ! alive; then
 		keep
 		[ -f $S/btiap.active ] || EARLY=0         # its own clean-up put the car's Bluetooth back
 		if [ $STARTS -lt 4 ]; then ulog "the session ended by itself"; config; launch
 		else ulog "four sessions ended by themselves"; ses_off; st error stopped; fi
-	elif [ $((n%10)) = 0 ]; then
-		keep; trim; logs; [ $((T-T0)) -ge 1800 ] && STARTS=1
+	elif [ $((n%${U_KEEP:-15})) = 0 ]; then
+		# copying logs to the card every 20 s disturbed the music: every two minutes, and at the end
+		keep; trim; [ $((n%${U_LOGS:-60})) = 0 ] && logs; [ $((T-T0)) -ge 600 ] && { STARTS=1; TRIES=0; }
 	fi
 done

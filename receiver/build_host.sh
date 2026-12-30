@@ -11,6 +11,7 @@ LIB="crypto/crypto_wcar.c crypto/bn3072.c crypto/srp3072.c pairing/tlv8.c pairin
 python3 test/gen_vectors.py > "$out/vectors_check.h"
 cmp -s "$out/vectors_check.h" test/vectors_gen.h || { echo "test/vectors_gen.h is stale; regenerate with gen_vectors.py"; exit 1; }
 python3 test/gen_cpstream_vectors.py > "$out/cpstream_vectors_check.h"
+python3 test/gen_micres.py | cmp -s - src/micres_tab.h || { echo "src/micres_tab.h is stale"; exit 1; }
 cmp -s "$out/cpstream_vectors_check.h" test/cpstream_vectors.h || { echo "test/cpstream_vectors.h is stale; regenerate with gen_cpstream_vectors.py"; exit 1; }
 SESS="src/rtsp.c src/session.c src/cpstream.c src/bplist.c src/timing.c src/plat.c"
 # D-081: the vendored Helix AAC-LC decoder, built once (AddressSanitizer on; not UBSan/-Werror: upstream fixed-point code
@@ -29,18 +30,18 @@ njobs=6
 # D-084: + the CELT-only Opus microphone encoder (the CELT encoder objects are already in the archive)
 HELIX="$HELIX src/opusdec_wcar.c src/opusenc_wcar.c $(ls "$out"/opus/*.o | tr '\n' ' ')"
 INC="$INC -I$HXD -DWCAR_HELIX_PORTABLE -I$OPD/include"
-MEDIA="src/media.c src/content.c"
+MEDIA="src/media.c src/micres.c src/content.c"
 # every test program is independent: built and run six at a time, each into its own log, shown in the fixed order
 one_test() {
   t=$1
   [ -f "test/$t.c" ] || return 0
   extra=""
-  case "$t" in mock_handshake|test_session) extra="$SESS";; test_bplist) extra="src/bplist.c src/session.c src/cpstream.c src/timing.c src/plat.c";; test_timing) extra="src/timing.c src/plat.c";; test_content|test_cpstream|test_vrecover) extra="src/content.c src/cpstream.c src/timing.c src/plat.c";; test_carplay_input) extra="src/carplay_input.c src/plat.c";; test_carplay_hid) extra="src/bplist.c src/plat.c";; test_media) extra="src/media.c src/plat.c";; test_aac|test_opus|test_opusenc) extra="src/cpstream.c src/timing.c src/plat.c $HELIX -lm";; esac
+  case "$t" in mock_handshake|test_session) extra="$SESS";; test_bplist) extra="src/bplist.c src/session.c src/cpstream.c src/timing.c src/plat.c";; test_timing) extra="src/timing.c src/plat.c";; test_content|test_cpstream|test_vrecover) extra="src/content.c src/cpstream.c src/timing.c src/plat.c";; test_carplay_input) extra="src/carplay_input.c src/plat.c";; test_carplay_hid) extra="src/bplist.c src/plat.c";; test_audfix) extra="src/plat.c -lm";; test_micres) extra="src/micres.c src/plat.c -lm";; test_media) extra="src/media.c src/plat.c";; test_aac|test_opus|test_opusenc) extra="src/cpstream.c src/timing.c src/plat.c $HELIX -lm";; esac
   $CC -DWCAR_HOST $INC -o "$out/$t" "test/$t.c" $extra $LIB
   echo "--- $t"; "$out/$t"
 }
 mkdir -p "$out/logs"; n=0; pids=""
-TESTS="selftest_ed25519 test_chacha20poly1305 selftest_srp test_pairing_golden mock_handshake test_bplist test_session test_timing test_content test_cpstream test_carplay_input test_carplay_hid test_aac test_opus test_opusenc test_media test_vrecover"
+TESTS="selftest_ed25519 test_chacha20poly1305 selftest_srp test_pairing_golden mock_handshake test_bplist test_session test_timing test_content test_cpstream test_carplay_input test_carplay_hid test_aac test_opus test_opusenc test_media test_micres test_audfix test_vrecover"
 for t in $TESTS; do
   ( one_test "$t" ) > "$out/logs/$t.log" 2>&1 & pids="$pids $!"; n=$((n+1))
   [ $((n % 6)) = 0 ] && { for p in $pids; do wait "$p" || bad=1; done; pids=""; }
@@ -60,6 +61,7 @@ wait $p1; wait $p2
 echo "--- wcar_selftest (host, gate mode)"; "$out/wcar_selftest_host" > "$out/selftest_host.out" 2>&1 || true
 grep -E "^(ARM_SELFTEST|TIMING|Ed25519|ChaCha|AAC|Opus|AudioStream)" "$out/selftest_host.out"
 grep -q "^ARM_SELFTEST ALL PASS" "$out/selftest_host.out" || { echo "wcar_selftest (host) did not pass"; exit 1; }
+echo "--- check_cablequiet"; sh test/check_cablequiet.sh
 # the real daemon, host build, plus the known-answer check and a live loopback run
 echo "--- wcard_v2 -t (known-answer self-check, host)"; "$out/wcard_v2_host" -t -l /dev/stdout
 echo "--- live loopback: python controller <-> wcard_v2 over TCP"; sh test/run_loopback.sh; sh test/run_display.sh

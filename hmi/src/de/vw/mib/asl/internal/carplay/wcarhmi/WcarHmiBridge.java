@@ -57,6 +57,11 @@ public final class WcarHmiBridge implements Runnable {
     static String[] NOCOMM = new String[]{"/fs/sda0/wcarhmi.nocomm", APP + "wcarhmi.nocomm"};   /* D-090: the phone's carrier is not handed to the cluster */
     static String[] NONIGHT = new String[]{"/fs/sda0/wcarhmi.nonight", APP + "wcarhmi.nonight"};   /* D-079: CarPlay does not follow day/night */
     static String[] NOGPS = new String[]{"/fs/sda0/wcarhmi.nogps", APP + "wcarhmi.nogps"};       /* D-079: the car's position is not sent */
+    static String[] NOWFIRST = new String[]{"/fs/sda0/wcarhmi.nowfirst", APP + "wcarhmi.nowfirst"};   /* D-129: a plugged-in phone starts wired CarPlay as stock */
+    static String[] WFIRST = new String[]{"/fs/sda0/wcarhmi.wfirst", APP + "wcarhmi.wfirst"};   /* settings card: only with this file does the cable just charge */
+    static boolean WFIRST_ASK = true;                /* false: the author's way, on unless NOWFIRST is there (host tests) */
+    static String[] KNOWN = new String[]{"/dev/shmem/wcar_phones.txt", "/mnt/app/wcar/state/wcar_phones.txt"};   /* a wireless phone is remembered */
+    static String[] STACKOFF = new String[]{"/mnt/app/wcar/off", "/fs/sda0/wcarperm.off", "/fs/sdb0/wcarperm.off"};
     static String[] NOCNAV = new String[]{"/fs/sda0/wcarhmi.nocnav", APP + "wcarhmi.nocnav"};   /* D-097: no phone directions on the cluster */
     static String[] NOTEL = new String[]{"/fs/sda0/wcarhmi.notel", APP + "wcarhmi.notel"};   /* D-097: the stock cluster phone screen (no recents, no dialling) */
     static boolean TEL_ENABLED = true;    /* D-097 calls/recents on the cluster; a LinkageError switches it off once */
@@ -73,8 +78,9 @@ public final class WcarHmiBridge implements Runnable {
     private static long lastTouchSummaryAt;
     static String RAMLOG = "/dev/shmem/wcarhmi.log";
     static long START_DELAY_MS = 60000L;     /* at most; the first poll comes as soon as the interface is up (ready()) */
-    static long START_SETTLE_MS = 3000L;
+    static long START_SETTLE_MS = 1000L;
     static long GRACE_MS = 120000L;         /* errors while the unit is still starting do not count */
+    static long FAST_MS = 20000L;           /* a new session is polled fast this long */
     static long POLL_MS = 1000L;
     static Gate GATE_OVERRIDE;      /* host test only; null on the car = StockGate */
     static FeedbackSink SINK_OVERRIDE;   /* host test only; null on the car = AslFeedbackSink */
@@ -259,32 +265,83 @@ public final class WcarHmiBridge implements Runnable {
         private int lastAudioDesire = -1;
         private int lastTakes;                 // D-089: the last main-audio take count written to AUD_REQ
         private int lastSoundReq;
+        private String phoneName;              // the remembered wireless phone
+        private long upAt = -1L;               // since when the session is up
+        private final SourceHandover handover = new SourceHandover();
         private boolean nocomm;                // D-090: wcarhmi.nocomm
         private boolean lastAlt;
         private long lastTap = -1L;
         private int lastEntries;
+        private final CanvasWatch watch = new CanvasWatch();
+        private boolean watching;                    // D-128: session with a picture, canvas option on
         private String lastListErr = "";
         private long lastMarkerCheck = -1000000L;
         private StatusV2 lastArm, lastBt, lastAir;   // null = absent last poll (or never complete)
         private int errors;
         private SimScript2 script;
+        private boolean wfirst, known;               // D-129
+
+        /** D-129: the start delay, but two things do not wait for it: the cable rule (the USB side reports a phone that is
+         *  plugged in about 8 s after our start) and the "or wirelessly" wording. */
+        private void early(AslHmiSink.Log logger) throws InterruptedException {
+            long end = System.currentTimeMillis() + START_DELAY_MS;
+            boolean text = TEXT_ENABLED;
+            while (true) {
+                long left = end - System.currentTimeMillis();
+                if (left <= 0L || left > START_DELAY_MS) {
+                    return;
+                }
+                if (ready()) {                                  // the interface is up: no need to wait the whole time
+                    Thread.sleep(left < START_SETTLE_MS ? left : START_SETTLE_MS);
+                    return;
+                }
+                if (GATE_OVERRIDE == null && LIST_ENABLED) {
+                    boolean nowOn = anyExists(ON) && !anyExists(OFF);
+                    try {
+                        this.cableRule(nowOn, StatusV2.OFF, true);
+                        AppConnectTarget.tick(false, null, logger);     // no list row yet
+                    } catch (LinkageError e) {
+                        LIST_ENABLED = false;
+                        log("appconnect list: disabled (" + e + ")");
+                    } catch (Throwable t) {
+                        // not ready yet: the poll loop reports it when it stays
+                    }
+                    if (text) {
+                        try {
+                            AppConnectText.tick(nowOn && !anyExists(NOTEXT), logger);
+                        } catch (LinkageError e) {
+                            TEXT_ENABLED = text = false;
+                            log("appconnect text: disabled (" + e + ")");
+                        } catch (Throwable t) {
+                            text = false;                               // the poll loop tries again
+                        }
+                    }
+                }
+                Thread.sleep(left < 500L ? left : 500L);
+            }
+        }
+
+        private void cableRule(boolean nowOn, int stage, boolean look) {
+            if (look) {
+                this.wfirst = !anyExists(NOWFIRST) && (!WFIRST_ASK || anyExists(WFIRST));
+                this.known = anyExists(KNOWN) && !anyExists(STACKOFF);
+            }
+            WirelessFirst.enabled = nowOn && this.wfirst;
+            WirelessFirst.POLICY.step(WirelessFirst.enabled, this.known, stage, System.currentTimeMillis());
+            WirelessFirst.quiet();                       // D-131
+        }
 
         public void run() {
             final long born = System.currentTimeMillis();
+            final WcarHmiBridge.Logger logger = new WcarHmiBridge.Logger();
             try {
-                long left = START_DELAY_MS;
-                while (left > 0L && !ready()) {
-                    Thread.sleep(left < 1000L ? left : 1000L);
-                    left -= 1000L;
-                }
-                if (left > 0L) {
-                    Thread.sleep(left < START_SETTLE_MS ? left : START_SETTLE_MS);
-                }
+                AppConnectTarget.early = true;
+                this.early(logger);
+                AppConnectTarget.early = false;
             } catch (Throwable t) {
                 return;
             }
             log("start: first look " + (System.currentTimeMillis() - born) / 1000L + " s after the interface's CarPlay part");
-            final WcarHmiBridge.Logger logger = new WcarHmiBridge.Logger();
             final StockGate stock = GATE_OVERRIDE == null ? new StockGate() : null;
             final Gate gate = stock != null ? (Gate) stock : GATE_OVERRIDE;
             FeedbackSink sink = SINK_OVERRIDE != null ? SINK_OVERRIDE : (FeedbackSink) new AslFeedbackSink(gate, logger);
@@ -305,7 +362,15 @@ public final class WcarHmiBridge implements Runnable {
             KeyCapture.register(logger);             // Route-B: hard-key capture + App-Connect canvas re-entry (non-consuming, canvas-gated)
             while (true) {
                 try {
-                    Thread.sleep(POLL_MS);
+                    // while the phone is on its way and in the first seconds of a session every second counts: four polls a second
+                    int looks = this.on && (lastStage >= StatusV2.BT_LINK && lastStage < StatusV2.CONNECTED
+                            || this.upAt >= 0L && System.currentTimeMillis() - this.upAt < FAST_MS) ? 1 : 5;
+                    for (int i = 0; i < looks; i++) {    // D-128: one poll = five looks at the CarPlay layer
+                        Thread.sleep(POLL_MS / 5L);
+                        if (this.watching && this.watch.step(probe.look(), System.currentTimeMillis())) {
+                            this.askPicture("return=" + this.watch.returns);
+                        }
+                    }
                     writeLog(null);                  // D-112: the HMI threads' lines
                     long now = System.currentTimeMillis();
                     if (now - this.lastMarkerCheck >= MARKER_RECHECK_MS || now < this.lastMarkerCheck) {
@@ -522,6 +587,8 @@ public final class WcarHmiBridge implements Runnable {
                         // D-062: the remembered wireless phone as an App-Connect list row; a tap asks wcard_v2 to connect
                         try {
                             String phone = AppConnectList.phoneName(readSmall(PHONES));
+                            this.phoneName = phone;
+                            this.cableRule(this.on, v.stage, now == this.lastMarkerCheck);   // D-129
                             AppConnectTarget.tick(this.on && !this.nolist, phone, logger);
                             if (BTSPI_ENABLED && stock != null && !this.nobtspi && phone != null) {
                                 BtDsi.watch(phone, logger, now);   // D-085: read-only reconnect facts (bt-watch lines)
@@ -563,15 +630,22 @@ public final class WcarHmiBridge implements Runnable {
                         dryRun.setSmiContext(stock.smiContextActive());
                     }
                     policy.setCanvasShown(PROBE_ENABLED && !this.noprobe ? probe.canvasShown() : -1);
+                    if (this.watch.takeGone()) {
+                        policy.canvasWasGone();
+                    }
+                    boolean watchNow = PROBE_ENABLED && !this.noprobe && this.on && this.canvas
+                            && v.stage >= StatusV2.CONNECTED && v.media;
+                    if (!watchNow) {
+                        this.watch.reset();
+                    }
+                    this.watching = watchNow;
                     policy.setOurRow(AppConnectList.shownIndex);
                     policy.step(v, gateIdle, m, now);
                     if (policy.canvasEntries() != this.lastEntries) {
                         // D-075: the phone only sends a frame when its picture changes - a static screen stayed black
                         // for 10-20 s after re-entry (trial 29); wcard_v2 consumes this file and sends forceKeyFrame
                         this.lastEntries = policy.canvasEntries();
-                        if (!AslFeedbackSink.writeAtomically(KF_REQ, "entry=" + this.lastEntries + "\n")) {
-                            log("keyframe request: write failed");
-                        }
+                        this.askPicture("entry=" + this.lastEntries);
                     }
                     if (PROBE_ENABLED && !this.noprobe) {
                         // D-072: read-only display-context probe (context ids, displayable 59, CarPlay canvas/dim state),
@@ -589,6 +663,21 @@ public final class WcarHmiBridge implements Runnable {
                     if (ad == AudioFocusPolicy.RELEASE && this.on && !this.noaudio && v.stage >= StatusV2.CONNECTED && gateIdle
                             && !v.wired && AUDIO_ENABLED && AudioFocus.quiet()) {
                         ad = AudioFocusPolicy.HOLD;          // silent because of the mute key: stay the car's source
+                    }
+                    boolean sess = this.on && v.stage >= StatusV2.CONNECTED && gateIdle && !v.wired;
+                    if (!sess) {
+                        this.upAt = -1L;
+                    } else if (this.upAt < 0L) {
+                        this.upAt = now;
+                    }
+                    if (BTSPI_ENABLED && stock != null && !this.nobtspi) {
+                        // the Bluetooth music link goes before CarPlay becomes the car's source
+                        if (this.handover.hold(sess && !this.noaudio, ad == AudioFocusPolicy.REQUEST, BtDsi.mediaLink, now)) {
+                            ad = AudioFocusPolicy.HOLD;
+                        }
+                        if (this.handover.ask()) {
+                            BtDsi.dropMedia(this.phoneName, logger);
+                        }
                     }
                     if (ad != this.lastAudioDesire || v.alt != this.lastAlt) {
                         log("audio: desire " + AudioFocusPolicy.name(ad) + " (on=" + (this.on ? 1 : 0) + " noaudio="
@@ -631,6 +720,12 @@ public final class WcarHmiBridge implements Runnable {
                         // D-073: the phone's Now Playing (tunnel engine -> wcar_np.txt) -> the cluster rows
                         try {
                             NowPlayingFeed.tick(this.on && v.stage >= StatusV2.CONNECTED && gateIdle && !v.wired, logger);
+                            // D-131: plugged in to charge, and the music stopped with it
+                            if (WirelessFirst.RESUME.step(NowPlayingFeed.status, v.call > 0 || v.speech > 0
+                                    || v.audio && "telephony".equals(v.atype), now)) {
+                                log("cable: the music paused when the phone was plugged in - asked it to play on");
+                                InputSeam.publish(InputSeam.keyLine(KeyCapture.PLAY, KeyCapture.EDGE_PRESSED));
+                            }
                         } catch (LinkageError e) {
                             NP_ENABLED = false;
                             log("nowplaying: disabled (" + e + ")");
@@ -667,6 +762,12 @@ public final class WcarHmiBridge implements Runnable {
                         return;
                     }
                 }
+            }
+        }
+
+        private void askPicture(String why) {
+            if (!AslFeedbackSink.writeAtomically(KF_REQ, why + "\n")) {
+                log("keyframe request: write failed");
             }
         }
 

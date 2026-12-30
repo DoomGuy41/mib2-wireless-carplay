@@ -27,10 +27,10 @@ echo run >> '"$U"'/runs; . "$1/trial.env"; echo "$W2_PERM $W2_5GHZ $W2_FOREGROUN
 exec sleep 1000' > "$W/perm/w2/install.sh"
 echo '#!/bin/sh
 echo stop >> '"$U"'/runs' > "$W/perm/w2/uninstall.sh"
-for f in wcard_v2 iap2btd pmlink iap2.cfg libwirednav.so mm-ipod.sh PhoneCustomer/btstack PhoneCustomer/libbtiap.so; do echo "payload $f" > "$W/perm/w2/$f"; done
+for f in wcard_v2 iap2btd cablequiet pmlink iap2.cfg libwirednav.so mm-ipod.sh PhoneCustomer/btstack PhoneCustomer/libbtiap.so; do echo "payload $f" > "$W/perm/w2/$f"; done
 echo '#!/bin/sh
 echo "$*" >> '"$U"'/pmlink; [ ! -f '"$U"'/nolink ]' > "$W/perm/w2/pmlink"; chmod 755 "$W/perm/w2/pmlink"
-sizes() { : > "$W/perm/SIZES"; for f in wcard_v2 iap2btd pmlink install.sh uninstall.sh iap2.cfg libwirednav.so mm-ipod.sh PhoneCustomer/btstack PhoneCustomer/libbtiap.so; do echo "$f $(wc -c < "$W/perm/w2/$f" | tr -d ' ')" >> "$W/perm/SIZES"; done; }
+sizes() { : > "$W/perm/SIZES"; for f in wcard_v2 iap2btd cablequiet pmlink install.sh uninstall.sh iap2.cfg libwirednav.so mm-ipod.sh PhoneCustomer/btstack PhoneCustomer/libbtiap.so; do echo "$f $(wc -c < "$W/perm/w2/$f" | tr -d ' ')" >> "$W/perm/SIZES"; done; }
 sizes
 echo '#!/bin/sh
 echo ARM_SELFTEST ALL PASS' > "$W/perm/wcar_selftest"; chmod 755 "$W/perm/wcar_selftest"
@@ -68,6 +68,8 @@ until_ "[ \"\$(cat '$U/ota/starts')\" = 0 ]"; check "good HMI start clears the c
 r=$(grep -c run "$U/runs"); hmi > /dev/null; sleep 2; check "HMI restart does not start a second stack" "[ \$(grep -c run '$U/runs') = $r ]"
 sleep 1; echo "phone-two!" > "$U/ram/wcar/w2/wcar_v2.id"
 until_ "grep -q phone-two '$U/app/wcar/state/wcar_v2.id'"; check "a newly paired phone is saved" "grep -q phone-two '$U/app/wcar/state/wcar_v2.id' && tail -1 '$U/mounts' | grep -q '^-ur '"
+n=$(grep -c 'phone is saved' "$U/ram/wcar/boot.log"); sleep 1; echo "phone-two!" > "$U/ram/wcar/w2/wcar_v2.id"; sleep 5
+check "the same phone written again is not saved again (flash)" "[ $n = 1 ] && [ \$(grep -c 'phone is saved' '$U/ram/wcar/boot.log') = 1 ]"
 check "Bluetooth already up at our start: no early module" "[ ! -f '$U/shm/btiap.early' ] && [ ! -f '$U/pmlink' ]"
 echo "-- logs on a card"
 mkdir -p "$b/sd0/wcar"; echo hello > "$U/shm/wcarhmi.log"

@@ -97,6 +97,8 @@ int main(void) {
     CHECK(nsent == 16 && sent_rep[14][0] == 5 && !strcmp(sent_uuid[14], g_uuid[CPDEV_MEDIA]));
     cphid_forward('K', 8, 0, 0);    /* release: nothing */
     CHECK(nsent == 16);
+    cphid_forward('K', 900, 1, 0);  /* D-131: play on after plugging in: index 1 */
+    CHECK(nsent == 18 && sent_rep[16][0] == 1 && sent_rep[17][0] == 0 && !strcmp(sent_uuid[16], g_uuid[CPDEV_MEDIA]));
 
     /* ---- device announce: 4 devices, distinct uuids, LIVI descriptors ---- */
     cphid_dev dv[8];

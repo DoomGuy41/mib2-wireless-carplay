@@ -240,6 +240,7 @@ echo "== host tests (host JDK 8; base.jar on the classpath supplies the framewor
   "$here/test/de/vw/mib/asl/internal/carplay/metalog/ScrollTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/AppConnectTextTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/AppConnectListTest.java" \
+  "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/WirelessFirstTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/AudioFocusTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/DisplayProbeTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/PresetProbe.java" \
@@ -255,6 +256,7 @@ suite de.vw.mib.asl.internal.carplay.wcarhmi.InputTest
 suite de.vw.mib.asl.internal.carplay.metalog.ScrollTest
 suite de.vw.mib.asl.internal.carplay.wcarhmi.AppConnectTextTest
 suite de.vw.mib.asl.internal.carplay.wcarhmi.AppConnectListTest
+suite de.vw.mib.asl.internal.carplay.wcarhmi.WirelessFirstTest
 suite de.vw.mib.asl.internal.carplay.wcarhmi.AudioFocusTest
 suite de.vw.mib.asl.internal.carplay.wcarhmi.DisplayProbeTest
 suite de.vw.mib.asl.internal.carplay.wcarhmi.LogStallTest "$here/out/test/stall"

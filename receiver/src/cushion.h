@@ -6,23 +6,25 @@
 #define WCAR_CUSHION_H
 typedef struct {
     unsigned want;          /* bytes to collect */
+    unsigned again;         /* the same after it ran dry; glue (audfix.h) brings the rest back without a pause */
+    unsigned goal;
     unsigned waited;        /* bytes of silence given since the first byte of this cushion arrived */
     int filling;
     unsigned dry;           /* how often the output ran dry */
 } cushion;
 static inline void cushion_init(cushion *c, unsigned rate, unsigned channels, unsigned ms)
 {
-    c->want = rate * channels * 2u / 1000u * ms; c->waited = 0; c->filling = 1; c->dry = 0;
+    c->want = rate * channels * 2u / 1000u * ms; c->again = c->goal = c->want; c->waited = 0; c->filling = 1; c->dry = 0;
 }
 static inline unsigned cushion_take(cushion *c, unsigned have, unsigned bytes)
 {
     if (c->filling && have) {
-        if (have >= c->want || c->waited >= c->want) c->filling = 0;
+        if (have >= c->goal || c->waited >= c->goal) c->filling = 0;
         else c->waited += bytes;
     }
     if (c->filling) return 0;
     if (have >= bytes) return bytes;
-    c->filling = 1; c->waited = 0; c->dry++;
+    c->filling = 1; c->waited = 0; c->goal = c->again; c->dry++;
     return have;
 }
 #endif

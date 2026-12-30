@@ -309,7 +309,8 @@ static void out_cb(unsigned int frames, u64 now_ticks, void *buf, unsigned int b
     if (n < bytes) memset(dst + n, 0, bytes - n);      /* underrun: silence */
 }
 
-/* the capture push (D-068): CAudioInputThread::thread 0x445e8 reads the driver, keeps one 16-bit channel and calls
+/* the capture push (D-068): CAudioInputThread::thread 0x445e8 reads the driver, keeps every third 16-bit sample (48 kHz -> 16 kHz, whatever
+ * rate the stream has: D-130) and calls
  * self[0x30](sample_count u32, UpTicks u64, buf, bytes, self[0x34]) at 0x447e4 - the same shape as the output
  * callback (FACT-ARTIFACT libairplay 193a4fd9). We copy the mono S16LE block into the slot's mic ring. */
 static void in_cb(unsigned int frames, u64 now_ticks, void *buf, unsigned int bytes, void *ctx)
@@ -335,6 +336,7 @@ static void in_cb(unsigned int frames, u64 now_ticks, void *buf, unsigned int by
     pthread_mutex_unlock(&a->mu);
 }
 
+u32 media_mic_dropped(int slot) { return slot >= 0 && slot < AUD_SLOTS ? A[slot].mic_drop : 0; }
 u32 media_mic_read(int slot, u8 *out, u32 cap)
 {
     if (slot < 0 || slot >= AUD_SLOTS || !A[slot].aud || !A[slot].input) return 0;
@@ -351,7 +353,7 @@ u32 media_mic_read(int slot, u8 *out, u32 cap)
     return n;
 }
 
-int media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 channels, int input)
+int media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 channels, int input, u32 reserve_ms)
 {
     if (!avail || slot < 0 || slot >= AUD_SLOTS) return -1;
     if (media_wired_busy()) { if (mlog) mlog("media: wired CarPlay session active - audio refused\n"); return -1; }
@@ -382,8 +384,12 @@ int media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 chan
         a->input = 1;
         if (mlog) mlog("media: audio slot %d: capture enabled (input=1 -> %d) for the phone's microphone uplink\n", slot, ir);
     }
-    cushion_init(&a->cu, rate, channels, input ? 60 : slot ? 80 : stype == 102 ? 350 : 150);   /* ms; a call must not lag, music may start a moment later */
-    pthread_mutex_lock(&a->mu); a->head = a->count = 0; a->mic_head = a->mic_count = 0; pthread_mutex_unlock(&a->mu);
+    /* ms; a call must not lag, music may start a moment later. The caller says which it is: stream 102 arrives here as 100, so
+     * asking for 102 here (cards v5 to v7) left the music at 150 ms */
+    cushion_init(&a->cu, rate, channels, reserve_ms ? reserve_ms : input ? 60 : slot ? 80 : 150);
+    if (reserve_ms) a->cu.again = a->cu.want / 2;
+    if (mlog) mlog("media: audio slot %d: reserve %u ms\n", slot, a->cu.want / (rate * channels * 2u / 1000u));
+    pthread_mutex_lock(&a->mu); a->head = a->count = 0; a->mic_head = a->mic_count = a->mic_drop = 0; pthread_mutex_unlock(&a->mu);
     r = f_ASCheckPrepare(a->aud);
     if (mlog) mlog("media: audio slot %d: AudioStreamPrepare -> %d (stream %u, %s, %u Hz x%u; ACK callback answers itself)\n",
                    slot, r, stype, atype ? atype : "-", rate, channels);
@@ -433,6 +439,15 @@ void media_audio_stop(int slot)
 }
 
 int media_audio_active(int slot) { return slot >= 0 && slot < AUD_SLOTS && A[slot].aud != 0; }
+
+int media_audio_level(int slot, int *want, u32 *dry)
+{
+    if (!media_audio_active(slot)) return -1;
+    pthread_mutex_lock(&A[slot].mu);
+    u32 n = A[slot].count; *want = (int)A[slot].cu.want; *dry = A[slot].cu.dry;
+    pthread_mutex_unlock(&A[slot].mu);
+    return (int)n;
+}
 
 void media_teardown(void)
 {
@@ -488,31 +503,34 @@ int  media_screen_active(void) { return fake_scr; }
 /* host: WCAR_HOST_FAKE_AUDIO=1 makes the audio outputs "start" (PCM is counted) and the capture deliver a 20 ms
  * block of a known pattern per call, so the loopback can check the microphone uplink end to end */
 static int fake_on[2], fake_in[2];
-static u32 fake_rate[2];
 static int fake_audio(void) { const char *e = getenv("WCAR_HOST_FAKE_AUDIO"); return e && e[0] == '1'; }
-int  media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 channels, int input)
+int  media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 channels, int input, u32 reserve_ms)
 {
-    (void)stype; (void)atype; (void)channels;
+    (void)stype; (void)atype; (void)rate; (void)channels;
+    if (mlog) mlog("media: host audio slot %d asked for with a reserve of %u ms\n", slot, reserve_ms);
     if (!fake_audio() || slot < 0 || slot > 1) return -1;
-    fake_on[slot] = 1; fake_in[slot] = input; fake_rate[slot] = rate;
+    fake_on[slot] = 1; fake_in[slot] = input;
     if (mlog) mlog("media: host fake audio slot %d started (input=%d)\n", slot, input);
     return 0;
 }
 int  media_audio_write(int slot, const u8 *pcm, u32 bytes) { (void)pcm; if (slot < 0 || slot > 1 || !fake_on[slot]) return -1; pcm_written += bytes; return 0; }
 void media_audio_stop(int slot) { if (slot >= 0 && slot <= 1) fake_on[slot] = fake_in[slot] = 0; }
 int  media_audio_active(int slot) { return slot >= 0 && slot <= 1 && fake_on[slot]; }
+int  media_audio_level(int slot, int *want, u32 *dry) { (void)slot; *want = 0; *dry = 0; return -1; }
 u32  media_mic_read(int slot, u8 *out, u32 cap)
 {
     static long last[2];
     if (slot < 0 || slot > 1 || !fake_on[slot] || !fake_in[slot]) return 0;
     long t = now_ms();
-    if (t - last[slot] < 20) return 0;             /* real-time pace */
-    last[slot] = t;
-    u32 blk = fake_rate[slot] ? fake_rate[slot] / 50 * 2 : 640;   /* 20 ms of mono at the stream's rate (D-084) */
+    if (t - last[slot] > 1000) last[slot] = t - 20;
+    if (t - last[slot] < 20 || cap < 640) return 0;  /* real-time pace */
+    last[slot] += 20;
+    u32 blk = 640;                                   /* 20 ms at 16 kHz, whatever the stream's rate is, as the car does (D-130) */
     u32 n = cap < blk ? cap : blk;
     for (u32 i = 0; i + 1 < n; i += 2) { out[i] = (u8)(i / 2); out[i + 1] = 0x10; }   /* S16LE samples 0x10nn */
     return n & ~1u;
 }
+u32  media_mic_dropped(int slot) { (void)slot; return 0; }
 void media_teardown(void) {}
 u32  media_frames_decoded(void) { return frames_decoded; }
 u32  media_pcm_written(void) { return pcm_written; }

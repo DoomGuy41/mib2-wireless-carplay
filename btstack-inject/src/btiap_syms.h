@@ -279,6 +279,7 @@ typedef BtStatus (*fn_SDP_RemoveRecord)(void *record);
 #define HCI_WRITE_SCAN_ENABLE 0x0c1a
 #define HCI_WRITE_EIR         0x0c52
 #define BT_SCAN_DISC_CONN     0x03   /* inquiry-scan(0x01) | page-scan(0x02) = discoverable+connectable */
+#define BT_SCAN_CONN_ONLY     0x02   /* page scan alone: connectable, as the stock unit */
 
 /* The one place the pinned addresses live (binary dd80ce8f…, load base 0x00100000).
  * A host test can define BTIAP_TEST_ADDRS before including btiap.c to substitute

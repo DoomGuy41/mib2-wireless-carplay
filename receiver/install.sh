@@ -153,7 +153,9 @@ IFCONFIG="${W2_IFCONFIG:-ifconfig}"            # overridable like uaputl (the ho
 OD="${W2_OD:-od}"                                # override only for the host dry run
 RUNCFG="$W2/iap2_run.cfg"                       # what the overlay serves: iap2.cfg + actual channel (+ [bluetooth])
 HS="$W2/hotspot.state"                          # what uninstall.sh must revert (written before each change)
-log() { echo "$*"; echo "$*" >> "$LOG"; }
+# "+N": seconds since the unit's starter began (ui.sh hands its own count over); the unit has no date command
+T00="${WCAR_T0:-0}"
+log() { echo "$*"; echo "+$((T00 + SECONDS)) $*" >> "$LOG"; }
 # K4525: rename() over an existing file in /dev/shmem fails ("Function not implemented"), so a plain mv only ever wrote the
 # first status.  The readers accept a snapshot only when its last line is there, so copying over it is safe.
 shmv() { mv "$1" "$2" 2>/dev/null || { cat "$1" > "$2" && rm -f "$1"; } 2>/dev/null; }
@@ -164,7 +166,7 @@ for f in wcard_v2 wcar_selftest pmlink iap2.cfg uninstall.sh; do
   [ "$f" = wcar_selftest ] && [ "${W2_PERM:-0}" = 1 ] && continue
   [ -f "$W2/$f" ] || { log "ABORT: $W2/$f missing (nothing changed)"; exit 1; }
 done
-chmod 755 "$W2/wcard_v2" "$W2/wcar_selftest" "$W2/pmlink" 2>/dev/null
+chmod 755 "$W2/wcard_v2" "$W2/wcar_selftest" "$W2/cablequiet" "$W2/pmlink" 2>/dev/null
 
 # the staged config must carry the owner's real values; never echo them
 if grep -q 'PASTE_' "$W2/iap2.cfg"; then log "ABORT: iap2.cfg still has PASTE_ placeholders (nothing changed)"; exit 1; fi
@@ -174,12 +176,10 @@ log "config check ok (credentials present, not printed)"
 
 # gate 1: crypto + pairing + session self-tests on THIS unit, bounded and watched
 log "self-test gate (max ${SELFTEST_MAX}s) ..."
-if [ "${W2_PERM:-0}" = 1 ]; then echo 'ARM_SELFTEST ALL PASS (at install time)' > "$W2/selftest.out" &
-else "$W2/wcar_selftest" > "$W2/selftest.out" 2>&1 & fi
-SP=$!
-t=0
-while kill -0 "$SP" 2>/dev/null; do
-  [ "${W2_PERM:-0}" = 1 ] && { sleep 0.1; continue; }
+SP=""; t=0
+if [ "${W2_PERM:-0}" = 1 ]; then echo 'ARM_SELFTEST ALL PASS (at install time)' > "$W2/selftest.out"
+else "$W2/wcar_selftest" > "$W2/selftest.out" 2>&1 & SP=$!; fi
+while [ -n "$SP" ] && kill -0 "$SP" 2>/dev/null; do
   sleep 5; t=$((t+5))
   if [ "$t" -ge "$SELFTEST_MAX" ]; then
     slay -f "$SP" 2>/dev/null; kill -9 "$SP" 2>/dev/null
@@ -275,6 +275,9 @@ uap_rates() {   # current operational rates -> RATES (basic ones carry 0x80, as 
 bss_started() { uap sys_cfg_bss_status 2>/dev/null | grep -q 'started'; }
 bss_wait() { bw=0; while [ "$bw" -lt 8 ]; do bss_started && return 0; sleep 0.3; bw=$((bw+1)); done; return 1; }   # after bss_start, 2.5 s at most
 hs_note() { echo "$*" >> "$HS"; }
+# waiting for a line in a log: four looks a second, counted in whole seconds (NAP = 1 with every fourth)
+NAPN=0; NAP=0
+nap() { sleep 0.25; NAPN=$((NAPN+1)); NAP=0; [ "$NAPN" -ge 4 ] && { NAPN=0; NAP=1; }; return 0; }
 
 # ---------------------------------------------------------------------------------------------------------------
 # Bluetooth address of the car (Apple IE TLV 6, iAP2 BluetoothTransportComponent). btstack keeps it in /var/bdaddr
@@ -378,7 +381,7 @@ bt_from_btstack() {
       return 0
     fi
     grep -qE 'local BD_ADDR unavailable|never became ready' "$BTIAP_LOG" 2>/dev/null && break
-    sleep 1; t=$((t+1))
+    nap; t=$((t+NAP))
   done
   log "bt: btstack did not report its address (waited ~${t}s) - car BT address undetermined"
   return 1
@@ -400,7 +403,7 @@ if [ "${W2_BTIAP:-0}" = 1 ]; then
       t=0
       while [ "$t" -lt 20 ]; do
         grep -q 'threads started' "$BTIAP_LOG" 2>/dev/null && break
-        sleep 1; t=$((t+1))
+        nap; t=$((t+NAP))
       done
       if head -1 "$BTIAP_WRAP" 2>/dev/null | grep -q '^#!' && grep -q 'hash gate passed' "$BTIAP_LOG" 2>/dev/null \
          && grep -q 'threads started' "$BTIAP_LOG" 2>/dev/null && ! grep -q 'DRY-RUN' "$BTIAP_LOG" 2>/dev/null; then BTIAP_EARLY=1
@@ -930,6 +933,13 @@ wired_nav() {
 }
 if [ "${W2_WIREDNAV:-1}" = 1 ]; then wired_nav; else log "wirednav: off (W2_WIREDNAV=0)"; fi
 
+# D-131: while the HMI holds a plugged-in phone back for wireless CarPlay ($SHMEM/wcar_cable.hold), the phone is taken out of
+# the USB audio mode the unit puts it in, so its sound stays with CarPlay (src/cablequiet.c). W2_CABLEQUIET=0 = off
+if [ "${W2_CABLEQUIET:-1}" = 1 ] && [ -x "$W2/cablequiet" ]; then
+  "$W2/cablequiet" -f "$SHMEM/wcar_cable.hold" -l "$W2/cablequiet.log" > /dev/null 2>&1 &
+  echo $! > "$W2/cablequiet.pid"; log "cable: charge-only helper started (pid $!)"
+fi
+
 # ---------------------------------------------------------------------------------------------------------------
 # pf firewall (2026-10-13, trial-5 BT chain review B3). The stock /etc/pf.conf (loaded at boot with `pfctl -ef`)
 # ends its hotspot section with
@@ -1032,7 +1042,7 @@ bt_name_from_btstack() {   # the car's BT name exactly as btstack holds it (libb
       return 0
     fi
     grep -qE 'local name not set|RF_RegisterServerChannel failed|SDP_AddRecord failed|never became ready' "$BTIAP_LOG" 2>/dev/null && break
-    sleep 1; t=$((t+1))
+    nap; t=$((t+NAP))
   done
   log "bt: car Bluetooth name not reported by btstack (waited ~${t}s) - iap2btd uses its default Name"
   return 1
@@ -1146,8 +1156,12 @@ guard_takeover() {   # poll_tick does the check from here on
   kill -9 "$GWPID" 2>/dev/null; wait "$GWPID" 2>/dev/null; GWPID=""; rm -f "$GWTMP"
 }
 PTMP="${W2_PTMP:-/dev/shmem/wcar_pidin.txt}"
+# pidin looks into every process of the unit and is slow: one list per look at the unit, not five
+PALL="$PTMP.all"; PLIST=""
+plist() { pidin arg > "$PALL" 2>/dev/null; PLIST=1; }
 pids_of() {   # space-separated pids of processes matching $1 (no subshell pipeline, no printf)
-  pidin arg 2>/dev/null | grep "$1" > "$PTMP" 2>/dev/null
+  [ -n "$PLIST" ] || plist
+  grep "$1" "$PALL" > "$PTMP" 2>/dev/null
   r=""; while read p rest; do r="$r$p "; done < "$PTMP"; echo "$r"
 }
 ev() { echo "t=${t:-0}s $*" >> "$W2/events.txt"; }
@@ -1239,6 +1253,7 @@ start_publish() {
 }
 
 poll_tick() {
+  PLIST=""
   bt_stage
   # the AP must keep the SSID that 0x5703 and the identification named (trial 16: they disagreed for the whole session)
   new=$("$IFCONFIG" uap0 2>/dev/null | awk '$1=="ssid"{print $2; exit}')
@@ -1505,7 +1520,11 @@ session() {
       ARM_ERR=daemon_exit; arm_write 1 daemon_exit
       [ "${W2_PERM:-0}" = 1 ] && break
     fi
-    sync   # ignition-off can come at any moment
+    if [ "${W2_PERM:-0}" = 1 ]; then
+      # everything is in RAM: nothing to sync. Once the start is over a look every 15 s does; the music shares this processor
+      [ "$t" -ge 180 ] && [ "$POLL" -lt "${W2_POLL_CALM:-15}" ] && { POLL="${W2_POLL_CALM:-15}"; ev "calm: a look every ${POLL}s from now on"; }
+    else sync   # ignition-off can come at any moment
+    fi
   done
   snapshot after
   save_iap2_log

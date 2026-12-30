@@ -537,6 +537,12 @@ int main(void)
         g_connected = 1;                                       /* a phone opened the iAP2 link */
         for (int i = 0; i < 3 * DISC_REASSERT_TICKS; i++) btiap_disc_tick(&t);
         CHECK(mock_hci_calls == 3 && t == 0);                  /* stopped while the link is up */
+        g_close_seen = 1; g_connected = 0;                     /* CarPlay runs, iAP2 moved into it: not visible */
+        for (int i = 0; i < 3 * DISC_REASSERT_TICKS; i++) btiap_disc_tick(&t);
+        CHECK(mock_hci_calls == 4 && bt[BT_HCI_PARAM_OFF] == BT_SCAN_CONN_ONLY);   /* once, page scan only */
+        g_close_seen = 0;                                      /* the session is over: visible again */
+        for (int i = 0; i < DISC_REASSERT_TICKS; i++) btiap_disc_tick(&t);
+        CHECK(mock_hci_calls == 5 && bt[BT_HCI_PARAM_OFF] == BT_SCAN_DISC_CONN);
         g_disc = 0;
     }
 

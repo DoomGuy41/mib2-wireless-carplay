@@ -137,6 +137,26 @@ public final class DisplayProbe {
         }
     }
 
+    /** D-128: only what shownOf needs, for five looks a second. Never throws; unreadable = -1 there. */
+    static Snap brief() {
+        Snap s = new Snap();
+        try {
+            Class api = Class.forName("de.vw.mib.asl.framework.internal.displaymanagement.api.impl.ASLDisplaymanagementAPIImpl");
+            Object t = api.getField("displayManagementTarget").get(null);
+            if (t != null) {
+                s.set = (int[]) call(field(t, t.getClass(), "displayableSet"), "toArray", new Class[0], new Object[0]);
+                s.ctx = ((Integer) field(t, t.getClass(), "currentContextId")).intValue();
+            }
+        } catch (Throwable e) {
+            s.ctx = -1;
+        }
+        return s;
+    }
+
+    int look() {
+        return shownOf(this.src == CAR ? brief() : this.src.sample());
+    }
+
     /** One sample from the running HMI. Never throws. */
     public static Snap read() {
         Snap s = new Snap();

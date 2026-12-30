@@ -203,6 +203,29 @@ public class AudioFocusTest {
         check(m.step(true, true, false, false, false, 2, t + 910000) == N && m.step(true, true, false, false, false, 2, t + 916000) == B,
                 "mute: never reported as audible again - given back after 15 s");
 
+        // ---- Bluetooth player -> CarPlay: the music link goes first
+        SourceHandover h = new SourceHandover();
+        check(!h.hold(false, false, 1, t) && !h.ask(), "handover: nothing without a session");
+        check(!h.hold(true, false, 1, t) && h.ask(), "handover: session up - the link is dropped at once");
+        check(h.hold(true, true, 1, t + 250) && !h.ask() && h.hold(true, true, 1, t + 500) && h.ask(), "handover: the source waits, asked again after 500 ms");
+        check(!h.hold(true, true, 0, t + 750), "handover: link gone - the source is asked for");
+        check(!h.hold(true, true, 1, t + 5000) && !h.hold(true, true, 1, t + 5250) && !h.ask(), "handover: later music never waits");
+        h.hold(false, false, 0, t);
+        h.hold(true, true, 1, t + 1000);
+        check(h.hold(true, true, 1, t + 2400) && !h.hold(true, true, 1, t + 2500), "handover: a link that stays holds it 1.5 s at most");
+        h.hold(false, false, 0, t);
+        check(!h.hold(true, true, -1, t) && !h.ask(), "handover: link not known - as before");
+        // ---- calling the phone ourselves
+        BtDsi.pageReset();
+        check(BtDsi.pageStep(0, false, false, t) == 0 && BtDsi.pageStep(2, true, false, t) == 0, "page: not when not allowed or already connected");
+        check(BtDsi.pageStep(0, true, false, t) == 1 && BtDsi.pageStep(0, true, false, t + 21000) == 0 && BtDsi.pageStep(0, true, false, t + 22000) == 1,
+                "page: at once, again after the gap");
+        int pg = 0;
+        for (int i = 2; i < 100; i++) pg += BtDsi.pageStep(0, true, false, t + i * 22000L);
+        check(pg == 1, "page: three times at most");
+        check(BtDsi.pageStep(2, true, true, t + 9000000L) == 0 && BtDsi.pageStep(0, true, false, t + 9010000L) == 0
+                && BtDsi.pageStep(0, true, false, t + 9022000L) == 1, "page: after a session the phone gets its time first");
+
         AudioChannelPolicy alt = new AudioChannelPolicy("ALT", new int[]{155}, true, 500L);
         check(alt.step(false, true, false, false, t) == AudioChannelPolicy.NONE, "alt: disabled -> nothing (inert)");
         check(alt.step(true, true, false, true, t) == AudioChannelPolicy.NONE, "alt: stock channel busy -> not ours to set");

@@ -60,15 +60,19 @@ int  media_screen_visible(int on);   /* ScreenStreamSetVisibility; -1 when not r
 #define MEDIA_AUD_MAIN 0
 #define MEDIA_AUD_ALT  1
 /* input = 1: also capture the car microphone on this stream (stock bidirectional AudioStream, telephony / Siri) */
-int  media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 channels, int input);
+int  media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 channels, int input, u32 reserve_ms);
 /* D-085: the stock AudioStream "format" value for 16-bit PCM (36 bytes, see media.c); pure, host-tested */
 #define MEDIA_PCM_DESC_LEN 36u
 void media_pcm_desc(u32 rate, u32 channels, u8 out[MEDIA_PCM_DESC_LEN]);
-/* captured mono S16LE PCM since the last call (0 = none / no capture) */
+/* captured mono S16LE PCM at 16 kHz since the last call (0 = none / no capture) */
 u32  media_mic_read(int slot, u8 *out, u32 cap);
+u32  media_mic_dropped(int slot);                /* bytes lost since the start because they were read too late */
 int  media_audio_write(int slot, const u8 *pcm, u32 bytes);   /* into the slot's pull ring; 0 = queued */
 void media_audio_stop(int slot);
 int  media_audio_active(int slot);
+#define MUSIC_RESERVE_MS 800
+/* bytes waiting for the output (-1 = no output), the reserve it is meant to have, how often it ran dry */
+int  media_audio_level(int slot, int *want, u32 *dry);
 
 /* process-level teardown (also called on window end / error streak / exit) */
 void media_teardown(void);

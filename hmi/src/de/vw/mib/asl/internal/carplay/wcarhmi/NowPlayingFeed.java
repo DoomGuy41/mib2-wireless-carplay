@@ -16,6 +16,8 @@ public final class NowPlayingFeed {
     private static String lastText;
     private static boolean live;
     private static boolean pagesSaid;                 // once per run
+    /** D-131: the phone's play state now ("play", "pause", ...), "-" when unknown */
+    static String status = "-";
 
     /** parsed snapshot; null fields mean "not a complete file" */
     static final class Np {
@@ -72,6 +74,7 @@ public final class NowPlayingFeed {
     /** bridge poll (1 s): enabled = stage H on, wireless session CONNECTED, stock flow idle */
     static void tick(boolean enabled, AslHmiSink.Log log) {
         if (!enabled) {
+            status = "-";
             if (live) {
                 live = false;
                 lastText = null;
@@ -88,6 +91,7 @@ public final class NowPlayingFeed {
         String key = n.status + "\u0001" + n.title + "\u0001" + n.artist + "\u0001" + n.album;
         boolean changed = !key.equals(lastText);   // the elapsed time changes the file every update: not a change here
         lastText = key;
+        status = n.live ? n.status : "-";
         if (!n.live) {
             if (live) {
                 live = false;

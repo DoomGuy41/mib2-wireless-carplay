@@ -1045,10 +1045,19 @@ static void btiap_disc_assert(void)
     if (g_disc_asserts % DISC_LOG_EVERY == 0) lg_u32("[btiap] discoverable re-asserted, count ", g_disc_asserts);
 }
 
-/* called once per rx-pump tick: re-assert while armed and no iAP2 link is open */
+/* called once per rx-pump tick: re-assert while armed and no iAP2 link is open. Not while CarPlay runs: the phone has moved
+ * iAP2 into the session then, our link is closed, and the car stayed visible for the whole drive - its scans take air time
+ * from the Wi-Fi on the same chip, which carries the music. Page scan alone (the stock state) is put back once. */
 static void btiap_disc_tick(unsigned *ticks)
 {
-    if (!g_disc || g_connected) { *ticks = 0; return; }
+    static int calm;
+    if (g_disc && g_close_seen && !g_connected && !calm) {
+        calm = 1;
+        btiap_set_scan(BT_SCAN_CONN_ONLY);
+        lg("[btiap] CarPlay runs: not visible any more (page scan only)\n");
+    }
+    if (!g_close_seen) calm = 0;
+    if (!g_disc || g_connected || g_close_seen) { *ticks = 0; return; }
     if (++*ticks < DISC_REASSERT_TICKS) return;
     *ticks = 0;
     btiap_disc_assert();

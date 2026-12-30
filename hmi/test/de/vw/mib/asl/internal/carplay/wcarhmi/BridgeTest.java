@@ -41,11 +41,12 @@ public class BridgeTest {
     /** D-072: scripted display probe source; counts samples (inertness) and returns ctx 71 once the canvas is entered */
     static final class ProbeSrc implements DisplayProbe.Source {
         volatile int calls;
+        volatile boolean away;           // D-128: the user is on another screen
         public DisplayProbe.Snap sample() {
             calls++;
             DisplayProbe.Snap s = new DisplayProbe.Snap();
             boolean in = false;
-            synchronized (calls_()) { in = calls_().contains("enter") && !calls_().contains("leave"); }
+            synchronized (calls_()) { in = calls_().contains("enter") && !calls_().contains("leave") && !away; }
             s.ctx = in ? 71 : 0;
             s.ctxName = in ? "DC_HMI_EXTERNAL_SMARTPHONE" : "DC_HMI";
             s.set = in ? new int[]{16, 59} : new int[]{16};
@@ -225,6 +226,22 @@ public class BridgeTest {
         write(bt, v2("bt", 6, "", ""));
         write(status, v2("air", 8, "", "media=1\n"));
         sleep(5200);                                                  // ctx request, 2 s spacing, enter, probe ticks
+        {   // D-128: two polls are 40 ms here; 25 ms away is shorter than the policy notices, the picture is still asked for
+            File kf = new File(WcarHmiBridge.KF_REQ);
+            int asked = 0;
+            for (int i = 0; i < 5; i++) {
+                sleep(1100);                                          // the repeat of the round before is through
+                kf.delete();
+                probe.away = true; sleep(25); probe.away = false;
+                sleep(60);
+                if (kf.exists()) asked++;
+            }
+            check(asked == 5, "a short trip out of CarPlay and back asks for a picture each time (" + asked + "/5)");
+            kf.delete(); sleep(1100);
+            check(kf.exists(), "and once more a second later");
+            kf.delete(); sleep(1100);
+            check(!kf.exists(), "no request while CarPlay simply stays on screen");
+        }
         boolean entered = false;
         for (int i = 0; i < count(); i++) if (call(i).equals("enter")) entered = true;
         String lg = read(log);

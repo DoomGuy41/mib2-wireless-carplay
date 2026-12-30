@@ -31,6 +31,7 @@ final class AppConnectTarget extends AbstractTarget {
     private static AppConnectTarget instance;
     private static volatile boolean failed;
     private static volatile boolean enabled;
+    static volatile boolean early;           // D-129: the first seconds: only the cable rule, the list may not exist yet
     static volatile boolean npTile;          // D-076: our wireless session is up and the song goes on the App-Connect tile
     private boolean npOff;
     private static volatile String phone;
@@ -68,11 +69,11 @@ final class AppConnectTarget extends AbstractTarget {
     static void tick(boolean on, String phoneName, AslHmiSink.Log log) throws Exception {
         enabled = on;
         phone = phoneName;
-        if (failed) {
+        if (failed && (instance == null || !WirelessFirst.enabled)) {
             return;
         }
         if (instance == null) {
-            if (!on || AppConnectList.label(phoneName) == null) {
+            if (!WirelessFirst.enabled && (!on || AppConnectList.label(phoneName) == null)) {
                 return;   // register lazily: only once there is something to show
             }
             Object t = StockGate.smiTarget();
@@ -111,7 +112,10 @@ final class AppConnectTarget extends AbstractTarget {
                 this.removeObserver(SELECT_DEVICE_LIST2);
                 return;
             }
-            if (failed) {
+            if (id == EV_SYNC) {
+                WirelessFirst.sync(this.smiTarget, this.log);      // D-129, never throws
+            }
+            if (failed || early) {
                 return;
             }
             if (id == EV_SYNC) {

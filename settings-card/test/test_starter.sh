@@ -19,9 +19,7 @@ printf '#!/bin/sh\n[ -f %s/nohot ] && exit 0\ncase "$3" in *ssid) echo "SSID = M
 printf '#!/bin/sh\nexit 0\n' > $b/bin/mount; chmod +x $b/bin/*
 printf '[transport]\na=1\n\n[nowplaying]\nenable=yes\n' > $b/cfg
 sed "s#^export PATH=#export PATH=$b/bin:#" $C/ui.sh > $b/ui.sh
-go() { U_ROOT=$b/r U_RUN=$b/run U_SHMEM=$b/shm U_OTA=$b/ota U_CFG=$b/cfg U_UAP=$b/bin/uap U_SDS=$b/sd U_TICK=0.2 U_SLOW=1 U_SETTLE=1 U_MAX=6 $SH $b/ui.sh > $b/out 2>&1 < /dev/null & UP=$!; }
-# U_SLOW/U_SETTLE are whole numbers for the script's own arithmetic; TICK only sleeps
-sed -i 's/T=$((T+TICK))/T=$((T+1))/' $b/ui.sh
+go() { U_ROOT=$b/r U_RUN=$b/run U_SHMEM=$b/shm U_OTA=$b/ota U_CFG=$b/cfg U_UAP=$b/bin/uap U_SDS=$b/sd U_TICK=0.2 U_SLOW=0.3 U_SETTLE=1 U_MAX=6 U_AGAIN=2 $SH $b/ui.sh > $b/out 2>&1 < /dev/null & UP=$!; }
 go; ck "idle after start" 'wt off'
 echo start > $b/shm/wcar_ui.req; ck "start" 'wt on && [ -f $b/daemon ]'; ck "hotspot name read from the unit, stock settings kept" 'grep -q "^SSID=My Car" $b/run/w2/iap2.cfg && grep -q "^\[nowplaying\]" $b/run/w2/iap2.cfg'
 echo stop > $b/shm/wcar_ui.req; ck "stop" 'wt off && [ ! -f $b/daemon ]'; ck "pairing kept on the unit" '[ "$(cat $b/ota/wcar_state/wcar_v2.id)" = id1 ]'; ck "logs on the card, no password" '[ -f $b/sd/mod/wcarui/logs/install.log ] && ! grep -rq secret12 $b/sd'
@@ -32,6 +30,6 @@ go2() { U_ROOT=$b/r U_RUN=$b/run U_SHMEM=$b/shm U_OTA=$b/ota U_TICK=0.2 $SH $b/u
 echo stop > $b/shm/wcar_ui.req; wt off; : > $b/nohot; echo start > $b/shm/wcar_ui.req; ck "hotspot off is named" 'wt "error hotspot" 260'; mv $b/nohot $b/nohot_; : > $b/fail; echo start > $b/shm/wcar_ui.req; ck "failed start is named" 'wt starting; wt "error start" 100'; mv $b/fail $b/fail_
 echo start > $b/shm/wcar_ui.req; ck "works after errors" 'wt starting; wt on 100'; echo stop > $b/shm/wcar_ui.req; wt off
 echo x >> $b/r/w2/pmlink; echo x >> $b/run/w2/pmlink; echo start > $b/shm/wcar_ui.req; ck "damaged file refused" 'wt "error files"'; kill $UP; sleep 2; echo xpmlink > $b/r/w2/pmlink
-: > $b/ota/wcar_auto; go; ck "automatic start" 'wt on 100'; kill $UP; : > $b/die
+: > $b/ota/wcar_auto; : > $b/fail; go; ck "automatic start that fails" 'wt "error start" 100'; mv $b/fail $b/fail_; ck "is tried again by itself" 'wt on 100'; kill $UP; : > $b/die
 echo "$SH: $([ $bad = 0 ] && echo ALL OK || echo PROBLEMS)"
 exit $bad

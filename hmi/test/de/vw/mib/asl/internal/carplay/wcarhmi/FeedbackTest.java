@@ -366,6 +366,22 @@ public class FeedbackTest {
         check(a75.indexOf("leave-menu") >= 0 && a75.indexOf("leave-menu") == a75.lastIndexOf("leave-menu") && !a75.contains("leave")
                 && !CanvasReentry.isActive() && d75.pol.canvasEntries() == e75,
                 "requestUI with 2910018 = 2: one stock OEM-button leave (6100007), not 2910013; a stale probe 'shown' is no re-entry");
+        {   // D-128: left through the VW tile and back within one poll: the probe never read 0 at a poll
+            World q = new World("P");
+            q.mk.canvas = true; q.mk.cptile = true; q.row = 0;
+            q.btStage = 2; q.run(3); q.airStage = 7; q.run(3); q.media = true; q.run(6); q.shown = 1; q.run(2);
+            int n = q.pol.canvasEntries();
+            q.ui = 1; q.run(1); q.ui = 2; q.run(2);
+            check(q.pol.canvasEntries() == n && !CanvasReentry.isActive(), "stale 'shown' alone is still no re-entry");
+            q.pol.canvasWasGone(); q.run(1);
+            check(q.pol.canvasEntries() == n + 1 && CanvasReentry.isActive(), "a return between two polls is taken as one");
+            CanvasWatch look = new CanvasWatch();
+            check(!look.step(1, 0) && !look.step(1, 200) && !look.step(-1, 400) && !look.step(1, 600), "watch: quiet while on screen, unreadable = no change");
+            check(!look.step(0, 800) && look.takeGone() && !look.takeGone() && !look.step(-1, 1000) && look.step(1, 1200), "watch: asks on the return");
+            check(!look.step(1, 2000) && look.step(1, 2200) && !look.step(1, 3300), "watch: repeats once after 1 s");
+            check(!look.step(0, 4000) && look.step(1, 4200) && !look.step(0, 4400) && !look.step(0, 5400), "watch: no repeat after leaving again");
+            look.reset(); check(!look.step(1, 6000), "watch: a new session starts quiet");
+        }
         d75.shown = 0; d75.run(3); d75.shown = 1; d75.run(2);    // the "Apple CarPlay" tile went back in
         check(d75.pol.canvasEntries() == e75 + 1 && CanvasReentry.isActive(), "canvas entries: a stock re-entry is counted (key frame)");
         StockGate.ownCarPlay = true;

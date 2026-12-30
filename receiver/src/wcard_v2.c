@@ -32,6 +32,12 @@
 #include "vrecover.h"
 #include "resume.h"
 #include "mute.h"
+#include "audfix.h"
+#ifndef WCAR_HOST
+int sched_setscheduler(int, int, const void *);
+#define PRIO_SOUND 15
+#endif
+#include "micres.h"
 #include "content.h"
 #include "carplay_input.h"
 #include "carplay_hid.h"
@@ -166,6 +172,9 @@ static struct {
     u32  mic_len, mic_sent;
     int  mic_opus;                        /* D-084: the stream negotiated Opus: one CELT-only packet per frame (opusenc_wcar.h) */
     u32  mic_enc_us, mic_enc_n;           /* encode time of the first packets, logged once */
+    s64  mic_t0;                          /* D-130: when the first samples came; how many since; logged = the rate line is out */
+    u32  mic_in; int mic_rated;
+    micres mic_rs;                        /* the 16 kHz the car delivers -> the stream's rate */
     u32  start_fails;                     /* D-085: consecutive stock-output start failures (retry every 3 s, not per packet) */
     long start_fail_ms;
 } g_as[2] = { { .stype = -1, .atype = "-", .last_ms = -100000L }, { .stype = -1, .atype = "-", .last_ms = -100000L } };
@@ -314,8 +323,15 @@ static void status_write(int bump)
     fd = open(g_statusfile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) { write(fd, b, (size_t)n); close(fd); }
 }
+/* the music stream: order, hidden losses, reserve (audfix.h) */
+static struct { jbuf jb; hide hd; glue gl; cp_stream *k; int sl; u16 seq; u32 hidden, stretch, shorten, dry0; long now; } g_mus;
+static long g_sound_at = -1;                  /* when music was last heard in what the phone sent; -1 = not in this session */
+static long g_silence_asked = -1;             /* the car took or borrowed the phone's sound in this session */
+static void mus_reset(void) { jb_reset(&g_mus.jb); hide_reset(&g_mus.hd); glue_reset(&g_mus.gl); g_mus.k = 0; g_mus.dry0 = 0; }
+
 static void aud_slot_reset(int slot, const char *why)
 {
+    if (slot == 0) mus_reset();
     if (media_audio_active(slot)) {
         if (why) wlog("media: audio slot %d stopped - %s\n", slot, why);
         media_audio_stop(slot);
@@ -324,7 +340,9 @@ static void aud_slot_reset(int slot, const char *why)
     wcar_aac_close(slot);                 /* D-081: a new stream starts with a fresh AAC decoder */
     wcar_opus_close(slot);                /* D-082: and a fresh Opus decoder */
     wcar_opusenc_close(slot);             /* D-084: and a fresh microphone encoder */
-    if (g_as[slot].mic_sent) wlog("media: microphone uplink on slot %d stopped - %u packets sent\n", slot, g_as[slot].mic_sent);
+    if (g_as[slot].mic_sent)
+        wlog("media: microphone uplink on slot %d stopped - %u packets sent, %u samples in %u ms, %u bytes came too late\n", slot,
+             g_as[slot].mic_sent, g_as[slot].mic_in, g_as[slot].mic_t0 ? (u32)((timing_local_us() - g_as[slot].mic_t0) / 1000) : 0, media_mic_dropped(slot));
     g_as[slot].stype = -1;
     g_as[slot].last_ms = -100000L;
     g_as[slot].mic_port = 0; g_as[slot].mic_sent = 0; g_as[slot].mic_len = 0;
@@ -1003,6 +1021,11 @@ static int listen_on6(int port)
  * capacity estimate). kern.sbmax may refuse the larger size: halve until one is taken. */
 static void video_rcvbuf(int s, int stype, const char *what)
 {
+    if (stype >= 100 && stype <= 102) {                  /* sound (UDP): room for seconds, a full buffer loses packets */
+        for (int want = 256 * 1024; want >= 64 * 1024; want /= 2)
+            if (setsockopt(s, SOL_SOCKET, SO_RCVBUF, &want, sizeof(want)) == 0) { wlog("sound(%d): %s receive buffer %d bytes\n", stype, what, want); break; }
+        return;
+    }
     if (stype != 110) return;
     int was = 0, got = 0;
     socklen_t l = sizeof(was);
@@ -1029,7 +1052,7 @@ static void aux_twin6(int src)
     int one = 1;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     (void)setsockopt(s, W_IPPROTO_IPV6, W_IPV6_V6ONLY, &one, sizeof(one));
-    if (proto == SP_TCP) video_rcvbuf(s, g_aux[src].stype, "IPv6");
+    video_rcvbuf(s, g_aux[src].stype, "IPv6");
     struct w_sockaddr_in6 a;
     memset(&a, 0, sizeof(a));
     W_SIN6_SETLEN(a);
@@ -1070,7 +1093,7 @@ static int aux_open(void *ctx, int conn, int proto, const char *purpose, int sty
         make_sockaddr(&a, INADDR_ANY, 0);
         if (bind(s, (const struct sockaddr *)&a, sizeof(a)) < 0) { close(s); return -1; }
     }
-    if (proto == SP_TCP) video_rcvbuf(s, stype, "IPv4");
+    video_rcvbuf(s, stype, "IPv4");
     if (proto == SP_TCP && listen(s, 2) < 0) { close(s); return -1; }
     static struct sockaddr_in got;                  /* static: naturally aligned */
     socklen_t gl = sizeof(got);
@@ -1545,29 +1568,19 @@ static void scr_input(const u8 *b, u32 n, long now)
 }
 
 /* the music stopped by itself right after the start of the session: resume.h */
-static resume g_resume = { -1, -1, 0, 0, 1 };
+static resume g_resume = { -1, -1, -1, -1, 0, 0, 1, 0 };
 static mutest g_mute;
 static int music_flows(void) { return g_as[0].flag && (g_as[0].stype == 102 || !strcmp(g_as[0].atype, "media")); }
-static const char *np_file(void)
-{
-#ifdef WCAR_HOST
-    const char *e = getenv("WCAR_HOST_NP"); if (e) return e;
-#endif
-    return "/dev/shmem/wcar_np.txt";
-}
 static void resume_poll(long now)
 {
     static long last;
-    if (g_resume.done || (now - last < 250 && now >= last)) return;
+    if (g_resume.done || (now - last < 100 && now >= last)) return;
     last = now;
-    char b[128] = "";                                   /* status= is the fourth line */
-    int n = read_file(np_file(), (u8 *)b, (int)sizeof(b) - 1);
-    b[n > 0 ? n : 0] = 0;
-    int st = strstr(b, "\nstatus=pause\n") ? 'z' : strstr(b, "\nstatus=play\n") ? 'p' : 0;
-    int music = music_flows();
-    int free = !g_mode_call && g_mode_speech <= 0 && g_mode_aud != 2;
-    if (resume_step(&g_resume, music, st, free, cphid_user_inputs(), now))
-        wlog("media: the music paused by itself %ld ms after the start - play sent (%d, try %d)\n", now - g_resume.first, cphid_play(), g_resume.tries);
+    int free = !g_mode_call && g_mode_speech <= 0 && g_silence_asked < 0;
+    long first = g_resume.first;
+    if (resume_step(&g_resume, g_sound_at, free, cphid_user_inputs(), now))
+        wlog("media: the music went silent %ld ms after its start, nobody touched anything - play sent (%d, try %d)\n",
+             now - (first < 0 ? now : first), cphid_play(), g_resume.tries);
 }
 
 static void mute_poll(long now)
@@ -1597,7 +1610,84 @@ static void link_report(long now)
     if (g_lnk.sn || g_lnk.lost || g_lnk.loop > 120)
         wlog("link: 10 s with %u sound gap(s) over 120 ms (longest %ld ms), %u sound packet(s) lost, %u video gap(s) over 250 ms (longest %ld ms); this program busy for at most %ld ms\n",
              g_lnk.sn, g_lnk.smax, g_lnk.lost, g_lnk.vn, g_lnk.vmax, g_lnk.loop);
+    {   /* once a minute while music plays, at once when it was disturbed: enough to tell the cause from the log alone */
+        static int quiet; static u32 lost0, swap0, late0, hid0, dry0;
+        int want = 0; u32 dry = 0; int lvl = media_audio_level(0, &want, &dry);
+        if (dry < dry0) dry0 = 0;
+        int bad = g_mus.jb.lost != lost0 || dry != dry0 || g_mus.hidden != hid0;
+        if (lvl >= 0 && g_as[0].stype == 102 && (bad || ++quiet >= 6)) {
+            u32 bps = g_as[0].rate * g_as[0].ch * 2u / 1000u; if (!bps) bps = 192;
+            wlog("music: %d of %d ms in reserve; since the last line %u packet(s) lost, %u hidden, %u put back in order, %u too late, output ran dry %u time(s); fitted +%u -%u frames in all\n",
+                 lvl / (int)bps, want / (int)bps, g_mus.jb.lost - lost0, g_mus.hidden - hid0, g_mus.jb.swapped - swap0, g_mus.jb.late - late0, dry - dry0,
+                 g_mus.stretch, g_mus.shorten);
+            quiet = 0; lost0 = g_mus.jb.lost; swap0 = g_mus.jb.swapped; late0 = g_mus.jb.late; hid0 = g_mus.hidden; dry0 = dry;
+        }
+    }
     g_lnk.sn = g_lnk.vn = g_lnk.lost = 0; g_lnk.smax = g_lnk.vmax = g_lnk.loop = 0; g_lnk.t0 = now;
+}
+
+/* PCM of the music stream -> the slot, as an S16BE RTP packet like stream 100 sends it */
+static void mus_pcm(short *pcm, u32 fr, u32 ch)
+{
+    static short fit[HIDE_FR * 2 + 16];
+    static u8 syn[CPS_RTP_HDR + sizeof(fit)];
+    int want = 0; u32 dry = 0;
+    int lvl = media_audio_level(g_mus.sl, &want, &dry), mode = 0;
+    if (lvl >= 0) {
+        if (dry != g_mus.dry0) { g_mus.dry0 = dry; glue_reset(&g_mus.gl); }
+        mode = glue_step(&g_mus.gl, lvl / (int)(ch * 2), want / (int)(ch * 2));
+    }
+    u32 nf = glue_apply(mode, pcm, fr, ch, fit), nb = nf * ch * 2u;
+    if (mode > 0) g_mus.stretch += nf - fr;
+    if (mode < 0) g_mus.shorten += fr - nf;
+    memset(syn, 0, CPS_RTP_HDR);
+    syn[0] = 0x80; syn[1] = 102; syn[2] = (u8)(g_mus.seq >> 8); syn[3] = (u8)g_mus.seq; g_mus.seq++;
+    memcpy(syn + CPS_RTP_HDR, fit, nb);
+    cps_pcm16_swap(syn + CPS_RTP_HDR, nb);
+    content_audio_packet_ch(g_mus.sl, syn, CPS_RTP_HDR + nb, (u64)g_mus.now * 1000ULL);
+}
+
+static void mus_packet(void *ctx, const u8 *pt, u32 pl, u32 missing)
+{
+    (void)ctx;
+    static short dec[HIDE_FR * 2];
+    cp_stream *k = g_mus.k;
+    u32 fr = 0;
+    if (!k) return;
+    for (u32 m = 0; m < missing && m < HIDE_MAX; m++) {
+        u32 n = hide_make(&g_mus.hd, dec);
+        if (!n) break;
+        g_mus.hidden++;
+        mus_pcm(dec, n, g_mus.hd.ch);
+    }
+    int er = wcar_aac_open(g_mus.sl, k->rate, k->ch);
+    if (er == 0) er = wcar_aac_decode(g_mus.sl, pt + CPS_RTP_HDR, pl - CPS_RTP_HDR, dec, sizeof(dec) / sizeof(dec[0]), &fr);
+    if (er != 0 || !fr) {
+        k->aac_err++;
+        if (k->aac_err <= 3 || (k->aac_err % 500) == 0)
+            wlog("aac: stream 102 packet %u (%u bytes) refused by the decoder (error %d, %u so far)\n", k->ok, pl - CPS_RTP_HDR, er, k->aac_err);
+        fr = hide_make(&g_mus.hd, dec);
+        if (fr) { g_mus.hidden++; mus_pcm(dec, fr, g_mus.hd.ch); }
+        return;
+    }
+    if (k->ok <= 3 || (k->ok % 1000) == 0)
+        wlog("aac: stream 102 packet %u: %u bytes -> %u frames (%u Hz x%u, %u refused so far)\n", k->ok, pl - CPS_RTP_HDR, fr, k->rate, k->ch, k->aac_err);
+    for (u32 s = 0; s < fr * k->ch; s += 7) if (dec[s] > 40 || dec[s] < -40) { g_sound_at = g_mus.now; break; }
+    hide_seen(&g_mus.hd, dec, fr, k->ch);
+    mus_pcm(dec, fr, k->ch);
+}
+
+static void mus_poll(long now)
+{
+#ifdef WCAR_HOST
+    static int said;
+    if (!said && g_sound_at > 0 && now - g_sound_at > 1500) {
+        said = 1; wlog("music test: %u lost, %u hidden, %u put back in order\n", g_mus.jb.lost, g_mus.hidden, g_mus.jb.swapped);
+    }
+#endif
+    if (!g_mus.jb.held) return;
+    g_mus.now = now;
+    jb_poll(&g_mus.jb, mus_packet, 0, now);
 }
 
 static void aux_readable(int i)
@@ -1633,7 +1723,7 @@ static void aux_readable(int i)
         if (g_aux[i].stype == 130) tun_attach(slot);
         if (g_aux[i].stype == 110) {
             set_state(g_aux[i].conn, "STREAMING", "screen stream connected");
-            if (g_media) { g_media_owner_conn = g_aux[i].conn; content_reset(); resume_reset(&g_resume); mute_reset(&g_mute); g_lnk.snd = g_lnk.vid = 0; g_lnk.have = 0; }
+            if (g_media) { g_media_owner_conn = g_aux[i].conn; content_reset(); resume_reset(&g_resume); g_sound_at = g_silence_asked = -1; mute_reset(&g_mute); g_lnk.snd = g_lnk.vid = 0; g_lnk.have = 0; }
             scr_attach(slot);
         }
         return;
@@ -1723,6 +1813,10 @@ static void aux_readable(int i)
                 g_as[sl].mic_enc_us = 0; g_as[sl].mic_enc_n = 0;
                 memcpy(g_as[sl].mic_key, k->mic_key, 32);
                 g_as[sl].mic_seq = 0; g_as[sl].mic_ts = 0; g_as[sl].mic_nonce = 0; g_as[sl].mic_len = 0; g_as[sl].mic_sent = 0;
+                g_as[sl].mic_t0 = 0; g_as[sl].mic_in = 0; g_as[sl].mic_rated = 0;
+                if (g_as[sl].mic_port && micres_open(&g_as[sl].mic_rs, k->rate) != 0) {
+                    wlog("media: the microphone's %u Hz cannot be made into %u Hz\n", MICRES_IN, k->rate); g_as[sl].mic_port = 0;
+                }
                 if (k->mic_port && !g_as[sl].mic_port)
                     wlog("media: the phone wants our microphone on stream %d but it is not mono PCM or Opus (%u ch%s) - no uplink\n",
                          g_aux[i].stype, k->ch, k->aac ? ", AAC-LC" : "");
@@ -1730,21 +1824,27 @@ static void aux_readable(int i)
                 content_audio_pcm_be(1);
             }
             if (!k->aac && !k->opus) {
+                if (sl == 0 && !strcmp(at, "media"))
+                    for (int s = CPS_RTP_HDR; s + 1 < pl; s += 14) if (pt[s] != 0 && pt[s] != 0xff) { g_sound_at = now; break; }
                 content_audio_packet_ch(sl, pt, (u32)pl, (u64)now * 1000ULL);
                 return;
             }
             /* D-081: stream 102 - one raw AAC-LC access unit per packet (aacdec_wcar.h). Decoded to S16 here and handed
              * on as a PCM packet with the same RTP header (big-endian samples, as stream 100 sends them), so the
              * slot, the stock output and the audio focus treat it exactly like PCM main audio. */
+            if (k->aac) {                     /* in order, holes hidden, reserve kept: audfix.h */
+                g_mus.k = k; g_mus.sl = sl; g_mus.now = now;
+                jb_put(&g_mus.jb, pt, (u32)pl, (u16)((pt[2] << 8) | pt[3]), now, mus_packet, 0);
+                return;
+            }
             /* D-082: Opus packets (voice, alerts, nav prompts) take the same route through libopus */
             static short dec[WCAR_OPUS_MAXFRAME * 2];
             static u8 syn[CPS_RTP_HDR + WCAR_OPUS_MAXFRAME * 4];
             u32 fr = 0;
-            const char *cn = k->aac ? "aac" : "opus";
-            int er = k->aac ? wcar_aac_open(sl, k->rate, k->ch) : wcar_opus_open(sl, k->rate, k->ch);
+            const char *cn = "opus";
+            int er = wcar_opus_open(sl, k->rate, k->ch);
             if (er == 0)
-                er = k->aac ? wcar_aac_decode(sl, pt + CPS_RTP_HDR, (u32)(pl - CPS_RTP_HDR), dec, sizeof(dec) / sizeof(dec[0]), &fr)
-                            : wcar_opus_decode(sl, pt + CPS_RTP_HDR, (u32)(pl - CPS_RTP_HDR), dec, sizeof(dec) / sizeof(dec[0]), &fr);
+                er = wcar_opus_decode(sl, pt + CPS_RTP_HDR, (u32)(pl - CPS_RTP_HDR), dec, sizeof(dec) / sizeof(dec[0]), &fr);
             if (er != 0 || !fr) {
                 k->aac_err++;
                 if (k->aac_err <= 3 || (k->aac_err % 500) == 0)
@@ -1944,6 +2044,7 @@ static void audreq_poll(long now)
     static u32 begun; static int any;                 /* a request whose sending has to be tried again does its part here once */
     int first = !any || begun != seq;
     any = 1; begun = seq;
+    if (first) g_silence_asked = take == 4 ? -1 : now;
     if (take == 1 && first) mute_reset(&g_mute);      /* another source of the car: not a mute any more */
     if (take == 3 && first) mute_quiet(&g_mute, music_flows(), now);
     if (take == 4 && first) {
@@ -1981,23 +2082,9 @@ static void audreq_poll(long now)
     wlog("modes: changeModes main audio %s sent to the phone (request #%u)\n", what, seq);
 }
 
-/* D-068: the car microphone to the phone (telephony / Siri). Captured mono S16LE from the stock AudioStream input
- * thread -> S16BE -> RTP [80][pt = stream type][seq BE][timestamp BE][ssrc 0] sealed with the stream's Input key
- * (AAD = RTP 4..12, nonce = counter, appended LE) -> the phone's dataPort at the control connection's address, sent
- * from our own data socket of that family (FACT-UPSTREAM LIVI livi-gst-video/rust/mic seal_packet, stack.rs mic_plan) */
-static void mic_uplink(int sl)
+/* the full packets in mic_acc go out; comment at mic_uplink */
+static void mic_send(int sl, int conn, int fd, int v6, u32 frame)
 {
-    int conn = g_media_owner_conn;
-    if (conn < 0 || conn >= MAX_CONN || g_slot[conn].fd < 0 || !g_slot[conn].peerlen) return;
-    int v6 = ((const struct sockaddr *)(void *)g_slot[conn].peer)->sa_family == W_AF_INET6;
-    int fd = -1;
-    for (int k = 0; k < MAX_AUX; k++)
-        if (g_aux[k].fd >= 0 && g_aux[k].conn == conn && g_aux[k].stype == g_as[sl].stype && g_aux[k].v6 == v6 &&
-            !strcmp(g_aux[k].purpose, "audio-data")) { fd = g_aux[k].fd; break; }
-    if (fd < 0) return;
-    u32 frame = g_as[sl].mic_spp * 2;
-    u32 room = sizeof(g_as[sl].mic_acc) - g_as[sl].mic_len;
-    g_as[sl].mic_len += media_mic_read(sl, g_as[sl].mic_acc + g_as[sl].mic_len, room);
     while (g_as[sl].mic_len >= frame) {
         static u8 pcm[4096], pkt[4096 + CPS_RTP_HDR + CPS_RTP_TAIL];
         u32 plen = frame;
@@ -2041,6 +2128,43 @@ static void mic_uplink(int sl)
         g_as[sl].mic_seq++; g_as[sl].mic_ts += g_as[sl].mic_spp; g_as[sl].mic_nonce++;
         g_as[sl].mic_len -= frame;
         memmove(g_as[sl].mic_acc, g_as[sl].mic_acc + frame, g_as[sl].mic_len);
+    }
+}
+
+/* D-068: the car microphone to the phone (telephony / Siri). Captured mono S16LE from the stock AudioStream input
+ * thread -> S16BE -> RTP [80][pt = stream type][seq BE][timestamp BE][ssrc 0] sealed with the stream's Input key
+ * (AAD = RTP 4..12, nonce = counter, appended LE) -> the phone's dataPort at the control connection's address, sent
+ * from our own data socket of that family (FACT-UPSTREAM LIVI livi-gst-video/rust/mic seal_packet, stack.rs mic_plan) */
+static void mic_uplink(int sl)
+{
+    int conn = g_media_owner_conn;
+    if (conn < 0 || conn >= MAX_CONN || g_slot[conn].fd < 0 || !g_slot[conn].peerlen) return;
+    int v6 = ((const struct sockaddr *)(void *)g_slot[conn].peer)->sa_family == W_AF_INET6;
+    int fd = -1;
+    for (int k = 0; k < MAX_AUX; k++)
+        if (g_aux[k].fd >= 0 && g_aux[k].conn == conn && g_aux[k].stype == g_as[sl].stype && g_aux[k].v6 == v6 &&
+            !strcmp(g_aux[k].purpose, "audio-data")) { fd = g_aux[k].fd; break; }
+    if (fd < 0) return;
+    /* D-130: everything captured since the last call, converted to the stream's rate (micres.h) */
+    u32 frame = g_as[sl].mic_spp * 2;
+    for (;;) {
+        static short raw[MICRES_BUF];
+        micres *rs = &g_as[sl].mic_rs;
+        u32 got = media_mic_read(sl, (u8 *)raw, micres_room(rs) * 2) / 2;
+        micres_push(rs, raw, got);
+        u32 made = micres_pull(rs, raw, (sizeof(g_as[sl].mic_acc) - g_as[sl].mic_len) / 2);
+        if (!got && !made) break;
+        memcpy(g_as[sl].mic_acc + g_as[sl].mic_len, raw, made * 2);
+        g_as[sl].mic_len += made * 2;
+        if (got && !g_as[sl].mic_t0) g_as[sl].mic_t0 = timing_local_us();
+        else g_as[sl].mic_in += got;
+        mic_send(sl, conn, fd, v6, frame);
+    }
+    s64 us = g_as[sl].mic_t0 ? timing_local_us() - g_as[sl].mic_t0 : 0;
+    if (!g_as[sl].mic_rated && us > 5000000) {
+        g_as[sl].mic_rated = 1;
+        wlog("media: the car's microphone delivers %u Hz (expected %u), sent as %u Hz: %u packets in %u ms\n",
+             (u32)((u64)g_as[sl].mic_in * 1000 / (u32)(us / 1000)), MICRES_IN, g_as[sl].rate, g_as[sl].mic_sent, (u32)(us / 1000));
     }
 }
 
@@ -2161,7 +2285,8 @@ static void media_drain(long now)
                      sl, au.len, g_as[sl].stype, g_as[sl].atype, g_as[sl].rate, g_as[sl].ch);
                 /* D-081: the stock AudioStream knows 100 (main) and 101 (alternate) only - stream 102 plays as main */
                 u32 ost = g_as[sl].stype == 102 ? 100u : (u32)g_as[sl].stype;
-                if (media_audio_start(sl, ost, g_as[sl].atype, g_as[sl].rate, g_as[sl].ch, g_as[sl].mic_port != 0) != 0) {
+                if (media_audio_start(sl, ost, g_as[sl].atype, g_as[sl].rate, g_as[sl].ch, g_as[sl].mic_port != 0,
+                                      g_as[sl].stype == 102 ? MUSIC_RESERVE_MS : 0) != 0) {
                     g_as[sl].start_fails++;
                     g_as[sl].start_fail_ms = now;
                     wlog("media: audio slot %d: the stock output did not start (%u time(s)) - next try in 3 s, PCM dropped meanwhile\n",
@@ -2468,6 +2593,15 @@ int main(int argc, char **argv)
         if (receiver_start(g_cfg.mac, ifname) != 0) wlog("receiver start failed; continuing without the stock receiver\n");
     }
 
+#ifndef WCAR_HOST
+    {   /* above the interface and its helpers (10): the sound must not wait while a screen is drawn. The output's own threads
+         * are started from here and take it over. Nearly all of the time this program waits for the network */
+        static int prm[16]; prm[0] = PRIO_SOUND;                  /* struct sched_param: priority first, 40 bytes */
+        int r = sched_setscheduler(0, 2 /* SCHED_RR */, prm);
+        wlog("priority %d -> %d\n", PRIO_SOUND, r);
+    }
+#endif
+
     int ls = listen_on(port);
     if (ls < 0) { wlog("FATAL: cannot listen on %d\n", port); return 1; }
     wlog("listening on 0.0.0.0:%d\n", port);
@@ -2506,6 +2640,9 @@ int main(int argc, char **argv)
         for (int i = 0; i < nm; i++) { FD_SET(mfds[i], &rf); if (mfds[i] > maxfd) maxfd = mfds[i]; }
         wtimeval tv; tv.tv_sec = 1; tv.tv_usec = 0;
         if ((g_dec_busy && media_screen_active()) || content_screen_full()) { tv.tv_sec = 0; tv.tv_usec = 5000; }     /* video waits for the decoder */
+        /* D-130: the microphone has no socket that wakes us; its packets must not wait for the phone's */
+        for (int i = 0; i < 2; i++) if (g_as[i].mic_port && media_audio_active(i)) { tv.tv_sec = 0; tv.tv_usec = 10000; }
+        if (g_mus.jb.held && (tv.tv_sec || tv.tv_usec > 30000)) { tv.tv_sec = 0; tv.tv_usec = 30000; }    /* a music packet is awaited */
         int sr = select(maxfd + 1, &rf, 0, 0, &tv);
         long now = now_ms();
         if (sr > 0) for (int i = 0; i < nm; i++) if (FD_ISSET(mfds[i], &rf)) mdns_process(mfds[i]);
@@ -2561,6 +2698,19 @@ int main(int argc, char **argv)
                 drop(i, "phone silent for 12 s (Wi-Fi gone)");
             }
         }
+        /* sound before picture, and all of it: one packet per turn was too slow to catch up after a stall of the picture */
+        if (sr > 0) for (int i = 0; i < MAX_AUX; i++) {
+            if (g_aux[i].fd < 0 || g_aux[i].proto != SP_UDP || !FD_ISSET(g_aux[i].fd, &rf)) continue;
+            FD_CLR(g_aux[i].fd, &rf);
+            for (int n = 0; n < 64; n++) {
+                int fd = g_aux[i].fd;
+                aux_readable(i);
+                if (g_aux[i].fd != fd || g_aux[i].stype < 96) break;
+                fd_set one; FD_ZERO(&one); FD_SET(fd, &one);
+                wtimeval z; z.tv_sec = 0; z.tv_usec = 0;
+                if (select(fd + 1, &one, 0, 0, &z) <= 0) break;
+            }
+        }
         if (sr > 0) for (int i = 0; i < MAX_AUX; i++) if (g_aux[i].fd >= 0 && FD_ISSET(g_aux[i].fd, &rf)) aux_readable(i);
         if (sr > 0 && iap_accept_ok && FD_ISSET(g_iap_srv, &rf)) {
             g_iap_cl = accept(g_iap_srv, 0, 0);
@@ -2591,6 +2741,7 @@ int main(int argc, char **argv)
         media_drain(now);
         resume_poll(now);
         mute_poll(now);
+        mus_poll(now);
         link_report(now);
         { long t = now_ms() - now; if (t > g_lnk.loop) g_lnk.loop = t; }
     }
