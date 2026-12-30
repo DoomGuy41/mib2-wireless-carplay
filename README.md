@@ -10,6 +10,27 @@ tied to exact binary hashes and refuses to load anywhere else.
 > engine, the CarPlay receiver and the cluster functions are devkapa's work. This fork adds a settings page on the unit,
 > an SD card installer for M.I.B., and fixes found while running it in a second car.
 
+## Screenshots
+
+Taken with V8.0 in the unit's real interface, running in an emulator, with a simulated phone. A test picture stands in for CarPlay,
+because there is no iPhone there. On a unit set to French, our rows are in French.
+
+**App-Connect > Settings**: tap a row to change it. The first row also shows how far the connection got.
+
+| | |
+|---|---|
+| ![Rows for start, automatic start, pop-ups, bar, images and resolution](docs/screenshots/settings-1.png) | ![Rows for icon size and look](docs/screenshots/settings-2.png) |
+
+**A message of the car while CarPlay is on the screen**
+
+| Original | With "Keep CarPlay visible behind pop-ups" |
+|---|---|
+| ![The message on a black screen](docs/screenshots/popup-original.png) | ![The message with CarPlay still visible behind it](docs/screenshots/popup-with-mib2wcp.png) |
+
+**The iPhone is being connected**
+
+<img src="docs/screenshots/connecting.png" alt="Message: connection will be established via Apple CarPlay" width="50%">
+
 ## What this fork adds
 
 | Change | State |
