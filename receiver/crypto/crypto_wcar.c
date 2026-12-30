@@ -581,9 +581,7 @@ static const u8 ED_D_BYTES[32] = {
     0x98,0xe8,0x79,0x77,0x79,0x40,0xc7,0x8c,0x73,0xfe,0x6f,0x2b,0xee,0x6c,0x03,0x52
 }; /* -121665/121666 mod p (python-verified 2026-10-09) */
 
-/* affine Edwards points (verified-python formulas verbatim; one or two
- * inversions per op - irrelevant at pairing-daemon scale, and immune to
- * projective-coordinate convention bugs that bit the extended form) */
+/* affine Edwards points: the ends of a calculation; scalar multiplication itself runs in extended coordinates below */
 typedef struct { fe X, Y; } ge;
 
 static void fe_inv(fe out, const fe z)
@@ -602,8 +600,6 @@ static void fe_inv(fe out, const fe z)
     fe_copy(out, res);
 }
 
-static void ge_zero(ge *p){ fe_setzero(p->X); fe_setone(p->Y); }
-static void ge_copy(ge *o, const ge *a){ fe_copy(o->X,a->X); fe_copy(o->Y,a->Y); }
 
 static void ge_add(ge *r, const ge *a, const ge *b)
 {
@@ -628,12 +624,6 @@ static void ge_add(ge *r, const ge *a, const ge *b)
     fe_mul(r->Y, ny, i0);
 }
 
-static void ge_double(ge *r, const ge *a)
-{
-    ge t; ge_copy(&t, a);
-    ge_add(r, &t, &t);   /* unified formula - doubling is add(P,P) */
-}
-
 static const u8 ED_BASE[32] = {
     0x1a,0xd5,0x25,0x8f,0x60,0x2d,0x56,0xc9,0xb2,0xa7,0x25,0x95,0x60,0xc7,0x2c,0x69,
     0x5c,0xdc,0xd6,0xfd,0x31,0xe2,0xa4,0xc0,0xfe,0x53,0x6e,0xcd,0xd3,0x36,0x69,0x21
@@ -643,35 +633,58 @@ static const u8 ED_BASE_Y[32] = {
     0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66,0x66
 };
 
-static void ge_scalarmult_base(ge *r, const u8 scalar[32])
+/* Scalar multiplication in extended coordinates (X:Y:Z:T), x = X/Z, y = Y/Z, xy = T/Z (Hisil et al. 2008, a = -1), with a
+ * table of 16 multiples and one inversion at the very end. The affine form above needs two inversions for every step: about
+ * 4 s per signature on the emulated unit, paid at every start and at every connection of the phone. The addition formula is
+ * complete, so the neutral element and equal points need no special case; the table is read as a whole for every digit. */
+typedef struct { fe X, Y, Z, T; } gx;
+static void gx_add(gx *r, const gx *p, const gx *q, const fe d2)
 {
-    ge s, acc;
-    ge_zero(&acc);
-    fe_frombytes(s.X, ED_BASE);
-    fe_frombytes(s.Y, ED_BASE_Y);
-    for (int i = 255; i >= 0; i--) {
-        ge_double(&acc, &acc);
-        if ((scalar[i>>3]>>(i&7))&1) {
-            ge t; ge_add(&t, &acc, &s);
-            ge_copy(&acc, &t);
-        }
-    }
-    ge_copy(r, &acc);
+    fe a, b, c, d, e, f, g, h, t;
+    fe_sub(a, p->Y, p->X); fe_sub(t, q->Y, q->X); fe_mul(a, a, t);
+    fe_add(b, p->Y, p->X); fe_add(t, q->Y, q->X); fe_mul(b, b, t);
+    fe_mul(c, p->T, q->T); fe_mul(c, c, d2);
+    fe_mul(d, p->Z, q->Z); fe_add(d, d, d);
+    fe_sub(e, b, a); fe_sub(f, d, c); fe_add(g, d, c); fe_add(h, b, a);
+    fe_mul(r->X, e, f); fe_mul(r->Y, g, h); fe_mul(r->T, e, h); fe_mul(r->Z, f, g);
 }
-
+static void gx_dbl(gx *r, const gx *p)
+{
+    fe a, b, c, e, f, g, h, t;
+    fe_mul(a, p->X, p->X); fe_mul(b, p->Y, p->Y); fe_mul(c, p->Z, p->Z); fe_add(c, c, c);
+    fe_add(h, a, b); fe_add(t, p->X, p->Y); fe_mul(t, t, t);
+    fe_sub(e, h, t); fe_sub(g, a, b); fe_add(f, c, g);
+    fe_mul(r->X, e, f); fe_mul(r->Y, g, h); fe_mul(r->T, e, h); fe_mul(r->Z, f, g);
+}
 static void ge_scalarmult(ge *r, const u8 scalar[32], const ge *p)
 {
-    ge acc, q;
-    ge_zero(&acc);
-    ge_copy(&q, p);
-    for (int i = 255; i >= 0; i--) {
-        ge_double(&acc, &acc);
-        if ((scalar[i>>3]>>(i&7))&1) {
-            ge t; ge_add(&t, &acc, &q);
-            ge_copy(&acc, &t);
+    gx tab[16], q, s;
+    fe d2;
+    fe_frombytes(d2, ED_D_BYTES); fe_add(d2, d2, d2);
+    fe_setzero(tab[0].X); fe_setone(tab[0].Y); fe_setone(tab[0].Z); fe_setzero(tab[0].T);
+    fe_copy(tab[1].X, p->X); fe_copy(tab[1].Y, p->Y); fe_setone(tab[1].Z); fe_mul(tab[1].T, p->X, p->Y);
+    for (int i = 2; i < 16; i++) gx_add(&tab[i], &tab[i - 1], &tab[1], d2);
+    q = tab[0];
+    for (int i = 63; i >= 0; i--) {
+        u32 n = (scalar[i >> 1] >> ((i & 1) * 4)) & 15;
+        if (i != 63) for (int k = 0; k < 4; k++) gx_dbl(&q, &q);
+        u32 *w = (u32 *)&s;
+        for (u32 k = 0; k < sizeof(s) / 4; k++) w[k] = 0;
+        for (u32 j = 0; j < 16; j++) {
+            u32 m = (u32)0 - (u32)(j == n);
+            const u32 *v = (const u32 *)&tab[j];
+            for (u32 k = 0; k < sizeof(s) / 4; k++) w[k] |= v[k] & m;
         }
+        gx_add(&q, &q, &s, d2);
     }
-    ge_copy(r, &acc);
+    fe zi; fe_inv(zi, q.Z);
+    fe_mul(r->X, q.X, zi); fe_mul(r->Y, q.Y, zi);
+}
+static void ge_scalarmult_base(ge *r, const u8 scalar[32])
+{
+    ge b;
+    fe_frombytes(b.X, ED_BASE); fe_frombytes(b.Y, ED_BASE_Y);
+    ge_scalarmult(r, scalar, &b);
 }
 
 static void ge_tobytes(u8 out[32], const ge *p)

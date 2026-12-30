@@ -1,10 +1,15 @@
-WIRELESS CARPLAY FOR VW DISCOVER PRO 9.2" (G13)
-Settings page in App-Connect, installed with M.I.B.
+@APP@ - WIRELESS CARPLAY FOR VW DISCOVER PRO 9.2" (G13)
+Settings page in App-Connect, installed with M.I.B. What changed: CHANGELOG.txt
+
+
+IF AN EARLIER VERSION (V3 TO V7) IS INSTALLED
+Do only part A and part B. No need to remove it, to pair again or to set anything again.
+To go back: run the card of the earlier version the same way.
 
 
 ONLY FOR THIS UNIT
 Firmware MHI2_ER_VWG13_K4525 (MU1367). The installer refuses any other firmware.
-The version before this one ran in one car. THIS one, merged with devkapa's changes of 26/12/2026, has run in an emulated unit, not in a car yet.
+Earlier versions run in one car, a Golf 7 GTE. @APP@ has only run in an emulated unit with the real firmware so far.
 Use it at your own risk.
 
 
@@ -15,7 +20,7 @@ YOU NEED
 
 
 A. PREPARE THE SD CARD (on the computer)
-1. Build the card (settings-card/README.md). You get one folder named "mod".
+1. Unzip the file. You get a folder named "mod" and two text files.
 2. Open the M.I.B. SD card. If it already has a "mod" folder, rename that one to "mod_old".
 3. Copy the new "mod" folder to the root of the card (not inside another folder).
 4. Check that the lock switch of the card is off, then eject it properly.
@@ -36,8 +41,8 @@ C. FIRST CONNECTION
 2. On the iPhone, switch on Wi-Fi, Bluetooth and Siri. Unplug the cable.
 3. Pair the iPhone with the car by Bluetooth, if it is not paired yet.
 4. On the unit, open App-Connect > Settings and tick:
-     - Wireless CarPlay
-     - Start wireless CarPlay automatically
+     - @APP@
+     - Start Mib2WCP automatically
 5. Unlock the iPhone and accept CarPlay when it asks.
 6. Restart the unit once more. From now on CarPlay starts by itself, and faster.
 
@@ -54,10 +59,10 @@ All rows except the first count for wireless CarPlay only, not for the cable.
 
 
 E. IF IT DOES NOT CONNECT
-1. Read the "Wireless CarPlay" row: it says how far the connection got.
-2. Untick it, wait until the row shows only "Wireless CarPlay" again, then tick it.
+1. Read the "@APP@" row: it says how far the connection got.
+2. Untick it, wait until the row shows only "@APP@" again, then tick it.
 3. Still nothing after a few minutes: forget the car on the iPhone and the iPhone on the car, then pair again from the iPhone.
-4. To look for the cause: leave the SD card in for a minute with Wireless CarPlay on. The logs are then in mod/wcarui/logs.
+4. To look for the cause: leave the SD card in for a few minutes with Mib2WCP on (a copy is made every 2 minutes). The logs are then in mod/wcarui/logs.
    They contain no Wi-Fi password, but they do contain the names and Bluetooth addresses of the phone and the car.
 
 
@@ -81,5 +86,6 @@ GOOD TO KNOW
 
 
 CREDITS
+Source and builder: https://github.com/DoomGuy41/mib2-wireless-carplay
 Wireless part based on https://github.com/devkapa/mib2-wireless-carplay (GPL-3.0, see LICENSE.txt in mod/wcarui).
 Not affiliated with VW, Harman or Apple.

@@ -8,7 +8,7 @@ set -eu
 here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 root="$here/.."
 W0="$here/../cross"
-CC="clang --target=armv7-unknown-none-eabi -mfloat-abi=soft -march=armv7-a -marm -O2 -fno-builtin -mno-unaligned-access -std=gnu11 -Wall -Wextra -Werror"
+CC="clang -ffile-prefix-map=$here/= --target=armv7-unknown-none-eabi -mfloat-abi=soft -march=armv7-a -marm -O2 -fno-builtin -mno-unaligned-access -std=gnu11 -Wall -Wextra -Werror"
 LD=arm-none-eabi-ld
 LIBC="$W0/out-cross/libc-realstub.so"
 LIBSOCKET_SRC="$root/work/derived/k4525-syslibs/lib/libsocket.so.3"

@@ -356,7 +356,7 @@ public final class WcarHmiBridge implements Runnable {
             FeedbackPolicy.Markers dryM = new FeedbackPolicy.Markers();
             String lastReason = "";
             int lastStage = -1;
-            log("v2 started (logging-only unless wcarhmi.on; files: arm/bt/status)");
+            log(AppName.NAME + ": v2 started (logging-only unless wcarhmi.on; files: arm/bt/status)");
             sink.publishGeometry();                  // stage H2: canvas geometry for wcard_v2 (read-only HMI side)
             final DisplayProbe probe = new DisplayProbe(PROBE_SOURCE != null ? PROBE_SOURCE : DisplayProbe.CAR, logger);
             KeyCapture.register(logger);             // Route-B: hard-key capture + App-Connect canvas re-entry (non-consuming, canvas-gated)

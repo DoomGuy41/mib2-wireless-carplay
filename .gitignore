@@ -13,3 +13,4 @@ unit-files/
 wcar_v2.id
 wcar_phones.txt
 __pycache__/
+!builder/prebuilt/*.so

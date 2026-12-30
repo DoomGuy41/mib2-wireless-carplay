@@ -2,7 +2,7 @@
 # test_installer.sh [SHELL] : card/mod/command.sh against a fake unit. Needs the finished card (build.sh) and your unit's own
 # start script in unit-files/mnt/app/eso/hmi/lsd/lsd.sh. SHELL = mksh, ksh ... (the unit has pdksh)
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SH=${1:-mksh}; b=$(mktemp -d); M=${CARD:-$here/../out/card}/mod; F=$here/../../unit-files/mnt/app/eso/hmi/lsd/lsd.sh; STOCK=$b/lsd.sh; bad=0
+SH=${1:-mksh}; b=$(mktemp -d); M=${CARD:-$here/../out}/mod; F=$here/../../unit-files/mnt/app/eso/hmi/lsd/lsd.sh; STOCK=$b/lsd.sh; bad=0
 [ -f "$F" ] && [ -f "$M/wcarui/ClusterText.jar" ] || { echo "missing: $F or the finished card"; exit 1; }
 sed '/Xbootclasspath\/p:.*ClusterText.jar/d' "$F" > "$STOCK"      # the card starts from the original script, without the line of the permanent install
 printf '#!/bin/sh\necho "ARM_SELFTEST ALL PASS"\n' > $b/self; chmod +x $b/self; mkdir -p $b/bin; printf '#!/bin/sh\nshift 2; exec "$@"\n' > $b/bin/on; printf '#!/bin/sh\n[ -f %s/running ] && echo wcard_v2\nexit 0\n' $b > $b/bin/pidin; chmod +x $b/bin/*

@@ -1,7 +1,7 @@
 #!/bin/bash
 # test_starter.sh [SHELL] : the starter (card/mod/wcarui/ui.sh) against a fake unit. SHELL = mksh, ksh ... (the unit has pdksh)
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SH=${1:-mksh}; b=$(mktemp -d); mkdir -p $b/r/w2/PhoneCustomer $b/shm $b/ota $b/bin $b/sd/mod/wcarui/logs $b/run; C=$here/../card/mod/wcarui; bad=0
+SH=${1:-mksh}; b=$(mktemp -d); mkdir -p $b/r/w2/PhoneCustomer $b/shm $b/ota $b/bin $b/sd/mod/wcarui $b/run; : > $b/sd/mod/wcarui/ui.sh; C=$here/../card/mod/wcarui; bad=0
 ck() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; cat $b/run/ui.log; cat $b/shm/wcar_ui.txt; bad=1; fi; }
 wt() { i=0; while [ $i -lt ${2:-60} ]; do [ "$(cat $b/shm/wcar_ui.txt 2>/dev/null)" = "$1" ] && return 0; sleep 0.25; i=$((i+1)); done; return 1; }
 for f in wcard_v2 iap2btd pmlink; do echo "x$f" > $b/r/w2/$f; done; echo "wrapper" > $b/r/w2/PhoneCustomer/btstack

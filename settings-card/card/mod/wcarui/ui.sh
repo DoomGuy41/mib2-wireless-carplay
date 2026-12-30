@@ -1,5 +1,5 @@
 #!/bin/sh
-# ui.sh - starts and stops wireless CarPlay for the tick boxes on App-Connect > Settings.  No SD card, no menu needed.
+# @APP@ - ui.sh - starts and stops wireless CarPlay for the tick boxes on App-Connect > Settings.  No SD card, no menu needed.
 # Started by lsd.sh next to the interface (never in update mode, never on a fallback start).  Runs on the multimedia processor.
 #   /dev/shmem/wcar_ui.req   written by the interface: start | stop
 #   /dev/shmem/wcar_ui.txt   read by the interface:    off | starting | on | stopping | error <reason>
@@ -62,11 +62,12 @@ keep() {
 		cp $W/$f $P/$f.new && [ "$(size $P/$f.new)" = "$(size $W/$f)" ] && mv -f $P/$f.new $P/$f && ulog "pairing saved: $f"
 	done
 }
-# only while a card with the folder mod/wcarui/logs is in: the logs without passwords or keys
+# only while our card is in (folder mod/wcarui/logs): the logs without passwords or keys
 logs() {
 	for s in $SDS; do
-		[ -d $s/mod/wcarui/logs ] || continue
+		[ -f $s/mod/wcarui/ui.sh ] || continue          # our card is in
 		mount -uw $s 2>/dev/null
+		[ -d $s/mod/wcarui/logs ] || mkdir $s/mod/wcarui/logs 2>/dev/null
 		for f in $RUN/ui.log $W/install.log $W/iap2btd.log $W/wcard_v2.log $S/btiap.log $S/wcarhmi.log; do [ -f $f ] && cp $f $s/mod/wcarui/logs/ 2>/dev/null; done
 		return 0
 	done
@@ -124,7 +125,7 @@ ses_off() {
 
 mkdir -p $RUN 2>/dev/null
 if [ -s $PID ]; then read p < $PID; [ "$p" != "$$" ] && kill -0 "$p" 2>/dev/null && exit 0; fi      # the interface restarted: one starter is enough
-echo $$ > $PID; rm -f $REQ; : > $RUN/ui.log
+echo $$ > $PID; rm -f $REQ; : > $RUN/ui.log; ulog "@APP@"
 st off
 if [ -f $O/wcar_auto ]; then early; ses_on 150 || { [ "$EARLY" = 1 ] && early_off; }; fi
 n=0; TRIES=0; ERRAT=0

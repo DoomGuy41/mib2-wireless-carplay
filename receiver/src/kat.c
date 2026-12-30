@@ -10,7 +10,7 @@ static int chk(const char *name, int ok)
     return ok ? 0 : 1;
 }
 
-int wcar_kat_run(void)
+int wcar_kat_run(int full)
 {
     int fails = 0;
     u8 b[64], sig[64], sk[64], pk[32];
@@ -50,6 +50,7 @@ int wcar_kat_run(void)
         u8 bs[64]; memcpy(bs, KAT_ED_SIG, 64); bs[5] ^= 8;
         fails += chk("ed25519 rejects forged", ed25519_verify(bs, (const u8 *)"", 0, KAT_ED_PK) != 0);
     }
+    if (!full) return fails;   /* slow, and the installer has run the same code on this very unit (wcar_selftest) */
     /* 3072-bit modexp against python pow() on the RFC 3526 prime */
     {
         static bn n, g, r; static bn_mont m; u8 out[384];

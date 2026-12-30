@@ -1,6 +1,6 @@
 #!/bin/ksh
 # =====================================================================================
-#  CarPlay settings in App-Connect: wireless CarPlay, CarPlay behind pop-ups, song on the cluster.
+#  @APP@ - wireless CarPlay, CarPlay behind pop-ups, song on the cluster.
 #  VW Discover Pro G13, train MHI2_ER_VWG13_K4525 only.  Installer for M.I.B.
 #  Wireless part built from https://github.com/devkapa/mib2-wireless-carplay (GPL-3.0).
 #
@@ -36,7 +36,7 @@ w_run()  { w_mmx pidin ar 2>/dev/null | grep '[w]card_v2' >/dev/null; }
 # a running session is asked to stop, like its tick box does
 w_quit() {
 	w_run || return 0
-	w_log "stopping wireless CarPlay (up to a minute) ..."
+	w_log "stopping Mib2WCP (up to a minute) ..."
 	w_mmx sh -c "echo stop > ${T_SHMEM:-/dev/shmem}/wcar_ui.req"
 	w_i=0; while [ $w_i -lt ${T_QUIT:-45} ]; do sleep 2; w_i=$((w_i+1)); w_run || { sleep ${T_CALM:-10}; return 0; }; done
 	return 1
@@ -55,7 +55,7 @@ w_clean() {
 
 w_install() {
 	w_log "--- install"
-	w_quit || { w_fail "wireless CarPlay is running. Switch it off (or restart the unit), then run this again."; return 1; }
+	w_quit || { w_fail "Mib2WCP is running. Switch it off (or restart the unit), then run this again."; return 1; }
 	grep "H29.319.75-HIGH2GP_EU" $w_LSD/lsd.sh >/dev/null || { w_fail "other firmware: this card is only for MHI2_ER_VWG13_K4525. Nothing changed."; return 1; }
 	read w_n < $w_P/jar_size.txt; [ "$(w_size $w_P/ClusterText.jar)" = "$w_n" ] || { w_fail "a file on the card is damaged: copy the card again. Nothing changed."; return 1; }
 	while read w_f w_n; do [ "$(w_size $w_P/w2/$w_f)" = "$w_n" ] || { w_fail "$w_f on the card is damaged: copy the card again. Nothing changed."; return 1; }; done < $w_P/files.txt
@@ -86,14 +86,14 @@ w_install() {
 	fi
 	for w_f in $w_OLDJARS; do rm -f "${w_LSD:?}/jars/${w_f:?}"; done
 	rm -f "${w_LSD:?}/lsd.sh.cpnp_orig" "${w_LSD:?}/lsd.sh.cpop_orig" "${w_P:?}/lsd.sh.new" "${w_P:?}/lsd.base"; w_ro
-	w_log "INSTALLED. Restart the unit (hold the power button ~10 s)."
+	w_log "INSTALLED: @APP@. Restart the unit (hold the power button ~10 s)."
 	w_log "Then: App-Connect > Settings. Your earlier choices and the paired iPhone are kept."
 	return 0
 }
 
 w_restore() {
 	w_log "--- restore"
-	w_quit || { w_fail "wireless CarPlay is running. Switch it off (or restart the unit), then run this again."; return 1; }
+	w_quit || { w_fail "Mib2WCP is running. Switch it off (or restart the unit), then run this again."; return 1; }
 	if ! w_clean $w_LSD/lsd.sh $w_P/lsd.base; then
 		w_S=$w_ORIG; [ -f $w_S ] || w_S=$w_P/backup/lsd.sh
 		[ -f $w_S ] && w_clean $w_S $w_P/lsd.base || { w_fail "no original start script on the unit or on this card"; return 1; }
@@ -124,7 +124,7 @@ w_main() {
 	touch $w_P/.w 2>/dev/null && rm -f "${w_P:?}/.w" || { w_log "!!! STOPPED: the card ($w_V) is read-only: check its lock switch"; return 1; }
 	w_LOGF=$w_P/command.log
 	w_MODE=install; [ -f $w_P/mode.txt ] && read w_MODE < $w_P/mode.txt
-	echo "" >> $w_LOGF; w_log "=== CarPlay settings - $(date 2>/dev/null) - card $w_V - mode $w_MODE"
+	echo "" >> $w_LOGF; w_log "=== @APP@ - $(date 2>/dev/null) - card $w_V - mode $w_MODE"
 	[ -f $w_LSD/lsd.sh ] || { w_fail "$w_LSD/lsd.sh not found: not a MIB2 High VW"; return 1; }
 	case "$w_MODE" in
 		restore*) w_restore;;

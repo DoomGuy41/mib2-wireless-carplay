@@ -1,4 +1,6 @@
-# Native wireless CarPlay for the VW MIB2 High (Harman MHI2)
+# Mib2WCP: native wireless CarPlay for the VW MIB2 High (Harman MHI2)
+
+**[Build it yourself](builder/README.md)** (choose your firmware folder, the rest happens by itself) · **[Changelog](CHANGELOG.md)**
 
 Wireless CarPlay running **on the head unit itself**, with no dongle or adapter. A research project on one car:
 VW Discover Pro, train `MHI2_ER_VWG13_K4525`, MU 1367 (QNX, Tegra 3). Other trains are untested; the Bluetooth part is
@@ -20,17 +22,19 @@ tied to exact binary hashes and refuses to load anywhere else.
 | Song text for a cluster that gives the title two lines: what fits stands still, a longer title or artist changes page (devkapa's pages, two lines at a time). A `clustertext.width` marker gives the one-line pages back | host-tested |
 | After a Bluetooth restart the installer waits for the module instead of looking once: on a busy unit the session stayed without Bluetooth | emulated unit |
 | Lasting picture faults: up to 1024 frames wait for the decoder instead of 6, a frame the busy decoder refuses is handed over again, and after a loss a key frame is asked for (`receiver/src/vrecover.h`) | fault seen in the car, cause reproduced and fixed on the host (`receiver/test/run_video.sh`) |
-| Music pausing by itself a second after the start: a source change during the handover is no longer taken for the user's choice, and "play" is sent once if the phone pauses anyway (`receiver/src/resume.h`) | seen in the car; fix host-tested, cause not proven by a car log |
+| Music pausing by itself a second after the start: the phone's Bluetooth music link is dropped before the switch to CarPlay (`SourceHandover`), and "play" is sent when the sound stops within the first 15 s without a touch (`receiver/src/resume.h`) | seen in the car, a first fix was not enough; this one host-tested, cause not proven by a car log |
+| The car calls the remembered phone itself as soon as its Bluetooth is up, instead of waiting for the phone (`BtDsi.pageStep`) | host-tested |
 | Spoken directions were silent, only the music went down: the car's sound connection for them (154, `CL_ANN_AMP_DIO_ANNOUNCEMENT`) was never opened. It is now, for the whole session as stock does (`VoicePolicy`) | fault reported from the car; fix host-tested |
 | The car's mute key: the phone played on, and after the mute no sound came back. Stock borrows the phone's main sound while CarPlay is muted and gives it back afterwards, but only for a cable session. We do the same now (`MutePolicy`, `changeModes` borrow/unborrow), keep CarPlay the car's source meanwhile, keep the volume of 162 unlocked and open the sound output anew afterwards. A phone that does not follow gets the pause or play key (`mute.h`) | fault reported from the car, its exact cause there not proven; fix host-tested, car side also in an emulated unit |
-| 350 ms of music in reserve; a log line that tells radio gaps from delays of the program | host-tested |
+| Music without holes: packets put back in order, lost ones concealed, 800 ms in reserve (`receiver/src/audfix.h`), the car no longer discoverable during a session, sound at a higher priority; a log line that tells radio gaps from delays of the program | host-tested (one simulated hour with 1 % lost and 1 % swapped: 469 breaks before, 0 now) |
+| Shorter start: Ed25519 about 70 times faster, firewall and TCP values set in the background, waits of 0.25 s, a failed start tried again | emulated unit |
 | The album line on the cluster stays empty, it often repeated the title | in use in the car |
 | K4525's shell passes SIGTERM on to its process group: scripts are now ended with `kill -9` | emulated unit |
 | The six HMI classes that are not here can be made from your own unit's software (`settings-card/patch/`) | in use in the car |
 
 "In use in the car" is about the version **before** the merge with devkapa's changes of 26 December 2026. The merged code in this branch
 has run on the emulated unit with the real firmware (install over the earlier version, early and late Bluetooth start, a simulated
-phone with music, a changing route and a call), but not in a car yet. How to build the card: `settings-card/README.md`.
+phone with music, a changing route and a call), but not in a car yet. How to build the card: `builder/README.md`.
 
 ## State of the original project
 
@@ -66,16 +70,17 @@ others report that it sends no turns, while the press reported cluster support i
 | `receiver/` | the AirPlay/CarPlay receiver: pairing, encrypted control, H.264 to the unit's decoder, audio, touch, install scripts |
 | `receiver/perm/` | the permanent install: start gate, supervisor, installer, uninstaller |
 | `hmi/` | Java side in the unit's HMI: status popups, CarPlay screen, keys, cluster text, directions, calls |
-| `settings-card/` | this fork: SD card with installer and starter, class patcher, build script |
+| `builder/` | this fork: makes the SD card from your firmware folder |
+| `settings-card/` | this fork: installer and starter on the card, class patcher |
 | `pmlink/`, `sdcard/`, `tools/` | path-manager helper, SD card scripts, link-stub generator |
 
 `receiver/ARCHITECTURE.md` has the details. Trial and decision numbers in comments (`D-0xx`) refer to the private lab log.
 
 ## What is not here
 
-No VW firmware, no maps, no extracted keys, no ready-made binaries. Six HMI classes replace or change VW
+No VW firmware, no maps, no extracted keys, no ready-made card. The compiled parts of this repository are in `builder/prebuilt/`. Six HMI classes replace or change VW
 classes and are left out, so `hmi/` does not build a complete jar by itself: `CurrentStationInfo`, `PopupHandler`, `AccessImpl`,
-`DefaultCanvasController`, `TelephoneBindingFactoryCarPlay`, `PreferredList`. `settings-card/build.sh` makes them from your own unit's
+`DefaultCanvasController`, `TelephoneBindingFactoryCarPlay`, `PreferredList`. The builder makes them from your own unit's
 classes; do not publish the jar that comes out. The ARM builds link against libraries from your own unit.
 Some dry runs need files from your own unit in `unit-files/` (`etc/mm/iap2.cfg`, `mnt/app/eso/hmi/lsd/lsd.sh`).
 

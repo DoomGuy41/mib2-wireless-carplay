@@ -1,0 +1,87 @@
+Mib2WCP - JOURNAL DES VERSIONS
+Discover Pro 9,2" (G13), firmware MHI2_ER_VWG13_K4525
+
+
+V8.0 - 30/12/2026  (pas encore essayée en voiture)
+Ajouté
+- La voiture appelle elle-même l'iPhone dès que le Bluetooth est prêt, sans attendre qu'il se manifeste
+- Paquets de musique arrivés dans le désordre : remis en ordre. Paquets perdus : masqués au lieu d'un trou
+- Nouvel essai automatique toutes les 60 s (10 au plus) si le démarrage échoue
+- Appels : microphone converti au bon format (devkapa)
+- Outil pour construire l'application soi-même à partir du firmware (GitHub)
+Corrigé
+- Musique qui se met en pause au démarrage : la liaison musique Bluetooth est coupée avant de passer à CarPlay, et la lecture
+  est relancée dès que le son s'arrête, sans attendre que le téléphone l'annonce
+- La réserve de son annoncée en V5 (350 ms) n'était en fait jamais active. Elle l'est maintenant, et passe à 800 ms
+- La voiture restait visible en Bluetooth pendant toute la session, sur la même puce radio que le Wi-Fi
+Modifié
+- L'application s'appelle Mib2WCP, avec son numéro de version dans App-Connect > Réglages
+- Démarrage : calculs de chiffrement environ 70 fois plus rapides, pare-feu et réseau réglés en parallèle, attentes raccourcies
+- Le son passe avant l'image et avant l'interface
+- Surveillance en arrière-plan allégée, journaux copiés sur la carte SD toutes les 2 minutes au lieu de 20 secondes
+Retiré
+- Rien. (Il n'y a pas de limite d'une heure : elle n'existait que dans les cartes d'essai de décembre.)
+
+
+V7 - 27/12/2026
+Ajouté
+- Muet (bouton d'alimentation) : la musique se met en pause sur le téléphone et reprend quand on remet le son
+Corrigé
+- Son qui ne revenait plus après un muet
+
+
+V6 - 27/12/2026
+Corrigé
+- Voix du guidage (Waze, Plans) absente des haut-parleurs
+
+
+V5 - 27/12/2026
+Corrigé
+- Blocs gris ou abîmés qui restaient sur la carte
+- Une première correction de la pause au démarrage (insuffisante, refaite en V8.0)
+- Fausse perte de connexion après un changement de réglage d'image
+Ajouté
+- Réserve de son contre les coupures (inactive à cause d'une erreur, réparée en V8.0)
+- Le journal indique si une coupure vient du Wi-Fi ou de l'appareil
+
+
+V4 - 27/12/2026  (notre V3 + la version de devkapa du 26/12)
+Ajouté
+- Appels, nom du réseau et barres de signal au compteur sans avoir branché le câble
+- Itinéraires longs : tous les virages sont gardés, la page reste pendant un recalcul
+Modifié
+- Titre ou artiste trop long : affiché page par page au lieu d'être coupé
+Corrigé
+- Démarrage du Bluetooth manqué quand l'appareil est occupé
+
+
+V3 - 26/12/2026
+Ajouté
+- Réglages : place de la barre, 30 ou 60 images/s, résolution, taille des icônes, aspect clair ou sombre
+- Flèches de guidage au compteur (Apple Plans ; Waze n'envoie rien à la voiture)
+Corrigé
+- Blocage sur « ouverture de CarPlay » après avoir coupé et remis le contact
+Modifié
+- Démarrage beaucoup plus rapide : Bluetooth prêt en même temps que la voiture
+Retiré
+- Ligne album en double au compteur
+
+
+V2 - 26/12/2026
+Ajouté
+- Carte tout-en-un, installée une seule fois : CarPlay sans fil, titre au compteur, CarPlay visible derrière les messages
+- Cases dans App-Connect > Réglages : marche/arrêt, démarrage automatique
+Retiré
+- Limite d'une heure et double passage de la carte (cartes d'essai)
+
+
+V1 - 26/12/2026  (inutilisable)
+- Même contenu que la V2, mais deux noms de fichiers se confondaient sur la carte SD
+
+
+Cartes d'essai - 25 et 26/12/2026
+- Première session CarPlay sans fil, limitée à une heure, à lancer à la main
+- Essai du 26/12 : la voiture demande la première connexion à l'iPhone
+
+
+Base : https://github.com/devkapa/mib2-wireless-carplay (GPL-3.0)

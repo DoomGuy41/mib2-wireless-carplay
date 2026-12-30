@@ -2465,6 +2465,14 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
     wlog("wcard v" WCARD_VERSION " starting (port %d, state %s, if %s, advertise %d, ctrl-int %d, mfi %d, verbose %d, aux ports %u-%u, media %d, run %s)\n",
          port, g_statedir, ifname, advertise, ctrlint, use_mfi, verbose, g_aux_lo, g_aux_hi, g_media, g_run);
+#ifndef WCAR_HOST
+    {   /* above the interface and its helpers (10): the sound must not wait while a screen is drawn. The output's own threads
+         * are started from here and take it over. Nearly all of the time this program waits for the network */
+        static int prm[16]; prm[0] = PRIO_SOUND;                  /* struct sched_param: priority first, 40 bytes */
+        int r = sched_setscheduler(0, 2 /* SCHED_RR */, prm);
+        wlog("priority %d -> %d\n", PRIO_SOUND, r);
+    }
+#endif
     timing_init(wlog);
     cpin_init(wlog, g_input_file);
     oem_icon_load(oem_label, oem_png);
@@ -2484,7 +2492,7 @@ int main(int argc, char **argv)
     }
 
     long tk = now_ms();
-    int kf = wcar_kat_run();
+    int kf = wcar_kat_run(kat_only);
     if (kf) { wlog("known-answer self-check FAILED (%d) - refusing to start\n", kf); return 3; }
     wlog("known-answer self-check passed (%ld ms)\n", now_ms() - tk);
     if (kat_only) return 0;
@@ -2592,15 +2600,6 @@ int main(int argc, char **argv)
     if (run_receiver) {
         if (receiver_start(g_cfg.mac, ifname) != 0) wlog("receiver start failed; continuing without the stock receiver\n");
     }
-
-#ifndef WCAR_HOST
-    {   /* above the interface and its helpers (10): the sound must not wait while a screen is drawn. The output's own threads
-         * are started from here and take it over. Nearly all of the time this program waits for the network */
-        static int prm[16]; prm[0] = PRIO_SOUND;                  /* struct sched_param: priority first, 40 bytes */
-        int r = sched_setscheduler(0, 2 /* SCHED_RR */, prm);
-        wlog("priority %d -> %d\n", PRIO_SOUND, r);
-    }
-#endif
 
     int ls = listen_on(port);
     if (ls < 0) { wlog("FATAL: cannot listen on %d\n", port); return 1; }

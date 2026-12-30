@@ -991,7 +991,8 @@ pf_open() {
   log "pf: load FAILED (ruleset unchanged - pfctl loads atomically): $(head -2 "$W2/pf_load.txt")"
   return 1
 }
-if [ "${W2_PF:-1}" = 1 ]; then pf_open; else log "pf: disabled (W2_PF=0) - the AirPlay session ports stay blocked on uap0"; fi
+if [ "${W2_PERM:-0}" = 1 ] && [ "${W2_PF:-1}" = 1 ]; then :   # next to the rest, below
+elif [ "${W2_PF:-1}" = 1 ]; then pf_open; else log "pf: disabled (W2_PF=0) - the AirPlay session ports stay blocked on uap0"; fi
 
 start_mdnsd() {   # factory recipe (FACT-VEHICLE, v1.0 drive)
   rm -rf "$MDNSD_RUN"; mkdir -p "$MDNSD_RUN"; chmod a+w "$MDNSD_RUN"
@@ -1011,6 +1012,7 @@ pidin arg 2>/dev/null | grep '[m]dnsd' > "$W2/mdnsd.pidin" 2>&1
 
 # ---------------------------------------------------------------------------------------------------------------
 # D-098: TCP acknowledgements at once. Saved in tcp.state for uninstall.sh.
+tcp_tune() {
 if [ "${W2_TCP:-1}" = 1 ]; then
   SYSCTL="${W2_SYSCTL:-}"
   [ -z "$SYSCTL" ] && for c in /bin/sysctl /sbin/sysctl /usr/sbin/sysctl /mnt/app/armle/sbin/sysctl /mnt/app/armle/usr/sbin/sysctl /mnt/app/armle/bin/sysctl; do [ -x "$c" ] && { SYSCTL="$c"; break; }; done
@@ -1026,6 +1028,14 @@ if [ "${W2_TCP:-1}" = 1 ]; then
     done
   fi
 fi
+}
+# neither the firewall rules nor these values are needed before the phone is on the Wi-Fi, seconds later: in the permanent
+# install both are set next to the rest, and the Bluetooth engine starts at once
+if [ "${W2_PERM:-0}" = 1 ]; then
+  { [ "${W2_PF:-1}" = 1 ] && pf_open; tcp_tune; } > /dev/null 2>&1 &
+  BGPID=$!
+  if [ "${W2_PF:-1}" = 1 ]; then PF_ARMED=1; fi          # wcard_v2 -P only names the port range the rules open
+else tcp_tune; fi
 # iAP2 over Bluetooth, PIECE 2: the engine daemon over the bridge. Runs AFTER the hotspot
 # is configured (its config carries the AP channel the phone will be told to join) and
 # AFTER the /etc/mm/iap2.cfg overlay exists (the same armed file is passed via --config).

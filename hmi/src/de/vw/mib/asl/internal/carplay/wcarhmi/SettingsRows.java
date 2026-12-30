@@ -324,7 +324,7 @@ final class SettingsRows implements DesktopInformationReceiver {
             case BAR: case FPS: case RES: case SIZE: case LOOK:
                 return choiceText(row - CHOICES, chosen[row - CHOICES], this.french);
             case AUTO:
-                return this.french ? "D\u00e9marrer CarPlay sans fil automatiquement" : "Start wireless CarPlay automatically";
+                return this.french ? "D\u00e9marrer Mib2WCP automatiquement" : "Start Mib2WCP automatically";
             default:
                 return this.french ? "CarPlay visible derri\u00e8re les messages" : "Keep CarPlay visible behind pop-ups";
         }
@@ -368,7 +368,7 @@ final class SettingsRows implements DesktopInformationReceiver {
 
     /** first = -1 not known, 0 no phone on Bluetooth, 1 phone connected; tries = how often it was asked (pure) */
     static String wireless(String s, int stage, int first, int tries, boolean fr) {
-        String a = fr ? "CarPlay sans fil" : "Wireless CarPlay";
+        String a = AppName.NAME;
         String b;
         if (s.equals("off")) {
             return a;
