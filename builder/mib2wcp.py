@@ -296,9 +296,12 @@ def card(jar, native, out, app):
         ui[n] = read(q)
     ui["ClusterText.jar"] = read(jar)
     ui["jar_size.txt"] = b"%d\n" % len(ui["ClusterText.jar"])
-    ui["files.txt"] = "".join("%s %d\n" % (n[3:], len(ui[n])) for n in sorted(ui) if n.startswith("w2/")).encode()
     for n, b in ui.items():
         files["wcarui/" + n] = b
+    w2 = {n[len("wcarui/w2/"):]: b for n, b in files.items() if n.startswith("wcarui/w2/")}
+    if len(w2) != 10:
+        raise Stop("the wireless part has %d files instead of 10" % len(w2))
+    files["wcarui/files.txt"] = "".join("%s %d\n" % (n, len(w2[n])) for n in sorted(w2)).encode()      # what the installer copies
     if len({n.lower() for n in files}) != len(files):
         raise Stop("two names on the card differ only in case")
     # the two texts next to the folder, for reading on the computer (CRLF: older Notepad)
